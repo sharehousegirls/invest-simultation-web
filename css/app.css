@@ -1,0 +1,72 @@
+/* VOICE: 신문 그래픽 데스크 — 결론이 제목, 숫자는 정확하게
+   IDEA: 경제면의 수익률 차트 지면, 연구 노트처럼 조건을 바꿔보는 도구
+   PICTURE: 첫 화면의 큰 누적 수익률 선 그래프 (전략 vs 벤치마크)
+   COLOUR/TYPE: 분홍 지면, 잉크, 청록=전략, 자주=비교 / Libre Franklin + Noto Sans KR
+   LAYOUT: 상단 결론 제목 → 좌 조작판·우 차트 → 지표 표 → 월별 히트맵 */
+:root{color-scheme:light dark;--bg:light-dark(#ffe3dc,#1c1512);--card:light-dark(#fff3ee,#271d18);--ink:light-dark(#1a1817,#f4ebe6);--mute:light-dark(#66595a,#b5a59e);--line:light-dark(#ecc8bd,#43332c);--teal:light-dark(#0d7680,#43bac4);--claret:light-dark(#990f3d,#e9618a);--gray:light-dark(#8c7f7a,#90857f)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;word-break:keep-all;background:var(--bg);color:var(--ink);font:16px/1.55 "Libre Franklin","Noto Sans KR",system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Noto Sans KR","Libre Franklin",sans-serif;font-weight:800;margin:0;text-wrap:balance}
+.band{padding:clamp(24px,4vw,56px) max(5vw,16px)}.in{max-width:1240px;margin:0 auto}
+.fig{position:relative;min-height:340px}.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+.scroll{overflow-x:auto}
+.small{font-size:13px;color:var(--mute)}.num{font-variant-numeric:tabular-nums;white-space:nowrap}
+button,select,input{font:inherit;font-size:16px;color:var(--ink)}:focus-visible{outline:3px solid var(--teal);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+
+/* 헤더 */
+.top{padding-bottom:8px}.brand{font-weight:800;font-size:15px;display:flex;gap:10px;align-items:center}
+.brand i{width:14px;height:14px;background:var(--claret);display:inline-block}
+.badge{font-size:12px;font-weight:600;padding:2px 8px;border:1px solid currentColor;border-radius:99px;color:var(--mute)}
+.badge.real{color:var(--teal)}
+#head{font-size:clamp(28px,4.4vw,48px);line-height:1.08;margin-top:18px;max-width:22ch}
+#sub{margin:12px 0 0;font-size:17px;max-width:70ch;color:var(--mute)}
+
+/* 메인: 조작판 + 차트 */
+.main{display:grid;grid-template-columns:340px minmax(0,1fr);grid-template-areas:"ctl pic";gap:28px;align-items:start}
+.pic{grid-area:pic}.ctl{grid-area:ctl;background:var(--card);border:1px solid var(--line);padding:18px;border-radius:4px}
+@media(max-width:860px){.main{grid-template-columns:minmax(0,1fr);grid-template-areas:"pic" "ctl"}}
+.tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border:1px solid var(--ink);margin-bottom:14px}
+.tabs button{min-height:44px;border:0;background:none;cursor:pointer;font-size:14px;font-weight:600;padding:4px}
+.tabs button+button{border-left:1px solid var(--ink)}.tabs button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+label.f{display:block;margin:10px 0 0;font-size:14px;font-weight:600}
+label.f select,label.f input{display:block;width:100%;min-height:44px;margin-top:4px;padding:6px 10px;background:var(--bg);border:1px solid var(--line);border-radius:3px}
+.row2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
+.desc{font-size:14px;margin:10px 0 0;padding:10px 12px;border-left:3px solid var(--teal);background:var(--bg)}
+.desc.warn{border-left-color:var(--claret)}
+.cond{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:8px;font-size:14px}
+.cond input[type=checkbox]{width:22px;height:22px}.cond input[type=number]{width:76px;min-height:40px;padding:4px 8px;background:var(--bg);border:1px solid var(--line);border-radius:3px}
+hr{border:0;border-top:1px solid var(--line);margin:16px 0 4px}
+.btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
+.btn{min-height:44px;padding:0 14px;border:1px solid var(--ink);background:none;cursor:pointer;font-weight:600;border-radius:3px}
+.btn.pri{background:var(--claret);border-color:var(--claret);color:#fff}
+.legend{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:14px;margin:0 0 8px}
+.legend span{display:inline-flex;align-items:center;gap:6px}.legend b{width:18px;height:4px;display:inline-block}
+.legend button{border:0;background:none;cursor:pointer;color:var(--mute);font-size:13px;min-height:32px}
+.charttop{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center}
+.seg{display:inline-flex;border:1px solid var(--line)}.seg button{border:0;background:none;min-height:36px;padding:0 10px;cursor:pointer;font-size:14px}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+#fig{min-height:clamp(320px,46vw,480px)}
+#tip{position:absolute;pointer-events:none;background:var(--card);border:1px solid var(--line);padding:8px 10px;font-size:13px;display:none;z-index:2;box-shadow:0 4px 14px rgb(0 0 0/.12)}
+
+/* 지표 표 */
+.stats{border-collapse:collapse;width:100%;font-size:15px}
+.stats th,.stats td{padding:10px 12px;border-bottom:1px solid var(--line);text-align:right}
+.stats th:first-child,.stats td:first-child{text-align:left}.stats thead th{border-bottom:2px solid var(--ink);font-size:14px}
+.stats td.good{color:var(--teal);font-weight:800}
+h2{font-size:clamp(22px,2.6vw,30px);line-height:1.15;margin-bottom:14px}
+
+/* 월별 히트맵 */
+.heat{border-collapse:collapse;font-size:13px;width:100%;min-width:720px}
+.heat th,.heat td{padding:6px 4px;text-align:right;border:1px solid var(--bg)}
+.heat th{font-weight:600;color:var(--mute)}.heat td.y{font-weight:800;border-left:2px solid var(--ink)}
+
+/* 보유 종목 */
+.hold{display:flex;flex-wrap:wrap;gap:6px;margin:0;padding:0;list-style:none}
+.hold li{background:var(--card);border:1px solid var(--line);padding:4px 10px;border-radius:99px;font-size:14px}
+
+/* 푸터 */
+.foot{border-top:1px solid var(--line)}.foot details{max-width:75ch}.foot summary{cursor:pointer;font-weight:600;min-height:44px;display:flex;align-items:center}
+.foot li{margin:4px 0}
+#loading{padding:40px 0;color:var(--mute)}

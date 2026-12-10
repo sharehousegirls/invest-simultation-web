@@ -1,0 +1,183 @@
+import { D, loadData } from './data.js';
+import { run, stats } from './engine.js';
+import { STRATEGIES as ST, customStrategy } from './strategies.js';
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const COL = ['var(--claret)', '#c9822b', '#6c5fb0'];
+const fmtW = x => (x >= 1e4 ? (x / 1e4).toFixed(2) + '억원' : Math.round(x).toLocaleString('ko-KR') + '만원');
+const pct = (x, d = 1) => (x >= 0 ? '+' : '') + (x * 100).toFixed(d) + '%';
+
+let cat = 'alloc', cur = { alloc: 'gem', factor: 'vm', tech: 'sma' }, vals = {}, pins = [], logY = true, last = null;
+const custom = { a: 'SPY', alt: 'SHY', logic: 'and', c: [{ on: true, n: 10 }, { on: true, x: 0 }, { on: false, x: 70 }, { on: false, x: 20 }] };
+try { const s = JSON.parse(localStorage.getItem('qlab') || 'null'); if (s) { cat = s.cat || cat; Object.assign(cur, s.cur || {}); vals = s.vals || {}; Object.assign(custom, s.custom || {}); } } catch (e) { /* 저장소 없음 */ }
+const save = () => { try { localStorage.setItem('qlab', JSON.stringify({ cat, cur, vals, custom })); } catch (e) { /* 무시 */ } };
+
+const assetOpts = v => D.ETF.map(k => `<option value="${esc(k)}"${k === v ? ' selected' : ''}>${esc(k)} · ${esc(D.NAME[k])}</option>`).join('');
+const idxDec = y => D.dates.findIndex(d => d[0] === y - 1 && d[1] === 12);
+const strat = () => ST[cat].find(x => x.id === cur[cat]) || ST[cat][0];
+
+function setupYears() {
+  const ys = [...new Set(D.dates.map(d => d[0]))];
+  const starts = ys.filter(y => idxDec(y) >= 12), lastY = ys.at(-1);
+  $('y0').innerHTML = starts.map(y => `<option>${y}</option>`).join('');
+  $('y1').innerHTML = ys.filter(y => y >= starts[0]).map(y => `<option>${y}</option>`).join('');
+  $('y0').value = starts.includes(2008) ? 2008 : starts[0];
+  $('y1').value = lastY;
+  $('bm').innerHTML = assetOpts('SPY');
+}
+
+function setupSource() {
+  const real = D.source === 'real', [ly, lm] = D.dates.at(-1);
+  $('badge').textContent = real ? '실제 데이터' : '샘플 데이터';
+  $('badge').className = 'badge' + (real ? ' real' : '');
+  $('srcline').textContent = real
+    ? `실제 데이터 · ETF ${D.ETF.length}종, 미국 대형주 ${D.SK.length}종 · ${ly}년 ${lm}월말까지 · ${D.updated || ''} 갱신`
+    : '가상 샘플 데이터 — 실제 데이터가 아직 수집되지 않아, 하락장을 흉내 낸 연습용 시세로 보여주고 있어요.';
+  $('srcdetail').textContent = real
+    ? `시세: ${D.meta?.price_source || 'Yahoo Finance'} 배당·분할 반영 수정주가. 재무: ${D.meta?.fundamental_source || 'SEC EDGAR'} 공시값. 종목 유니버스는 현재 S&P 100 구성 종목이라 과거에 상장폐지·편출된 종목이 빠진 생존 편향이 있습니다.`
+    : '샘플 데이터는 ETF 10종과 가상 종목 40개의 2003–2025년 월간 시세를 브라우저에서 생성한 것입니다.';
+}
+
+function renderCtl() {
+  document.querySelectorAll('#tabs button').forEach(b => b.setAttribute('aria-pressed', b.dataset.c === cat));
+  if (cat === 'custom') {
+    $('pick').innerHTML = '<div class="desc">조건을 골라 나만의 규칙을 만듭니다. 조건이 맞는 달에는 대상 자산을, 아니면 대체 자산을 보유합니다.</div>';
+    const c = custom.c, ck = (i, on) => `<input type="checkbox" data-ci="${i}" ${on ? 'checked' : ''} aria-label="조건 ${i + 1} 사용">`;
+    $('params').innerHTML = `<label class="f">대상 자산<select data-cu="a">${assetOpts(custom.a)}</select></label>
+     <div class="cond">${ck(0, c[0].on)} 가격 &gt; <input type="number" data-cn="0" data-f="n" value="${+c[0].n}" min="2" max="36" aria-label="이동평균 기간">개월 이동평균</div>
+     <div class="cond">${ck(1, c[1].on)} 12개월 수익률 &gt; <input type="number" data-cn="1" data-f="x" value="${+c[1].x}" step="1" aria-label="모멘텀 기준">%</div>
+     <div class="cond">${ck(2, c[2].on)} RSI(6개월) &lt; <input type="number" data-cn="2" data-f="x" value="${+c[2].x}" min="5" max="99" aria-label="RSI 기준"></div>
+     <div class="cond">${ck(3, c[3].on)} 6개월 변동성 &lt; <input type="number" data-cn="3" data-f="x" value="${+c[3].x}" min="1" max="100" aria-label="변동성 기준">%</div>
+     <div class="row2"><label class="f">조건 결합<select data-cu="logic"><option value="and"${custom.logic === 'and' ? ' selected' : ''}>모두 만족(AND)</option><option value="or"${custom.logic === 'or' ? ' selected' : ''}>하나라도(OR)</option></select></label>
+     <label class="f">아닐 때 보유<select data-cu="alt">${assetOpts(custom.alt)}</select></label></div>`;
+    return;
+  }
+  const s = strat();
+  const noFund = cat === 'factor' && (!D.SK.length || (['per', 'pbr', 'small', 'vm'].includes(s.id) && !hasFund(s.id)));
+  $('pick').innerHTML = `<label class="f">전략<select id="sel">${ST[cat].map(x => `<option value="${x.id}"${x.id === s.id ? ' selected' : ''}>${x.name}</option>`).join('')}</select></label>
+    <p class="desc">${s.desc}${cat === 'factor' ? ` <span class="small">대상: ${D.source === 'real' ? `미국 대형주 ${D.SK.length}종` : '가상 종목 40개'}</span>` : ''}</p>
+    ${noFund ? '<p class="desc warn">이 전략에 필요한 재무 데이터가 아직 없어 결과가 현금으로 표시됩니다.</p>' : ''}`;
+  const v = vals[s.id] || {};
+  $('params').innerHTML = s.ps.map(p => {
+    const val = v[p.k] ?? p.v;
+    if (p.type === 'asset') return `<label class="f">${p.l}<select data-p="${p.k}">${assetOpts(val)}</select></label>`;
+    if (p.type === 'sel') return `<label class="f">${p.l}<select data-p="${p.k}">${p.opts.map(o => `<option value="${o[0]}"${+val === o[0] ? ' selected' : ''}>${o[1]}</option>`).join('')}</select></label>`;
+    return `<label class="f">${p.l}<input type="number" data-p="${p.k}" value="${+val}" min="${p.min}" max="${p.max}" step="${p.step || 1}" inputmode="decimal"></label>`;
+  }).join('');
+}
+const hasFund = id => {
+  const src = id === 'pbr' ? D.PBR : id === 'small' ? D.CAP : D.PER;
+  return D.SK.some(k => (src[k] || []).some(isFinite));
+};
+
+function build() {
+  if (cat === 'custom') {
+    const u = JSON.parse(JSON.stringify(custom));
+    if (!D.P[u.a]) u.a = 'SPY'; if (!D.P[u.alt]) u.alt = 'SHY';
+    return { name: '직접 조립: ' + u.a, reb: 1, wf: () => customStrategy(u) };
+  }
+  const s = strat(), p = {};
+  s.ps.forEach(q => {
+    const v = (vals[s.id] || {})[q.k] ?? q.v;
+    p[q.k] = q.type === 'asset' ? (D.P[v] ? v : 'SPY') : Math.min(q.max ?? 1e9, Math.max(q.min ?? -1e9, +v || q.v));
+  });
+  if (p.f != null && p.s != null && p.f >= p.s) p.s = p.f + 1;
+  return { name: s.name + (p.a ? ' · ' + p.a : ''), reb: +(p.reb || 1), wf: () => s.fn(p) };
+}
+
+function compute() {
+  let a = +$('y0').value, b = +$('y1').value;
+  if (b <= a) { b = a + 1; const opts = [...$('y1').options].map(o => +o.value); if (!opts.includes(b)) { b = opts.at(-1); } $('y1').value = b; }
+  const s = idxDec(a), e = D.dates.reduce((m, d, i) => (d[0] <= b ? i : m), s + 1);
+  const fee = Math.max(0, +$('fee').value || 0) / 100, cap = Math.max(1, +$('cap').value || 1000), bm = $('bm').value;
+  const me = build(), r0 = run(me.wf(), s, e, me.reb, fee);
+  const series = [{ name: me.name, eq: r0.eq, col: 'var(--teal)', w: 3 }];
+  pins.forEach((p, i) => series.push({ name: p.name, eq: run(p.wf(), s, e, p.reb, fee).eq, col: COL[i], w: 2, pin: i }));
+  series.push({ name: '벤치마크 ' + bm, eq: run(() => ({ [bm]: 1 }), s, e, 1, 0).eq, col: 'var(--gray)', w: 2, dash: 1 });
+  last = { s, e, cap, series };
+  draw(); table(); heat(series[0].eq, s); holdings(r0.last, e);
+  const st = stats(series[0].eq, s), sb = stats(series.at(-1).eq, s), [ey, em] = D.dates[e];
+  $('head').textContent = `${me.name}: ${fmtW(cap)}이 ${fmtW(cap * st.fin)}으로, 연 ${pct(st.cagr)}`;
+  $('sub').textContent = `${a}년 1월 – ${ey}년 ${em}월 · 같은 기간 ${bm}는 연 ${pct(sb.cagr)} · 최대 낙폭 ${pct(st.mdd)} (벤치마크 ${pct(sb.mdd)})`;
+  save();
+}
+
+function draw() {
+  if (!last) return;
+  const svg = $('svg'), W = svg.clientWidth, H = svg.clientHeight;
+  if (!W) return;
+  const { s, series } = last, n = series[0].eq.length - 1, nar = W < 520;
+  const L = nar ? 50 : 58, Rt = nar ? 10 : 16, T = 14, B = 30, all = series.flatMap(x => x.eq);
+  const lo = Math.min(...all), hi = Math.max(...all), f = v => (logY ? Math.log(v) : v);
+  const pad = (f(hi) - f(lo)) * .05 || .05, yl = f(lo) - pad, yh = f(hi) + pad;
+  const X = i => L + (W - L - Rt) * i / n, Y = v => T + (H - T - B) * (1 - (f(v) - yl) / (yh - yl));
+  let g = '';
+  const ticks = logY ? [.25, .5, .75, 1, 1.5, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64].filter(v => v >= lo && v <= hi) : Array.from({ length: 6 }, (_, i) => lo + (hi - lo) * i / 5);
+  for (const v of ticks) { const y = Y(v); g += `<line x1="${L}" x2="${W - Rt}" y1="${y}" y2="${y}" stroke="var(--line)"/><text x="${L - 6}" y="${y + 4}" text-anchor="end" font-size="12" fill="var(--mute)">${pct(v - 1, 0)}</text>`; }
+  if (lo <= 1 && hi >= 1) g += `<line x1="${L}" x2="${W - Rt}" y1="${Y(1)}" y2="${Y(1)}" stroke="var(--ink)"/>`;
+  const yrs = n / 12, stp = nar ? (yrs > 12 ? 5 : 3) : (yrs > 12 ? 2 : 1);
+  for (let i = 0; i <= n; i++) {
+    const [y, m] = D.dates[s + i]; if (m !== 12 || (y + 1) % stp) continue;
+    g += `<text x="${X(i)}" y="${H - 8}" text-anchor="middle" font-size="12" fill="var(--mute)">${nar ? "'" + String(y + 1).slice(2) : y + 1}</text>`;
+  }
+  for (const se of [...series].reverse()) g += `<path d="${se.eq.map((v, i) => (i ? 'L' : 'M') + X(i).toFixed(1) + ',' + Y(v).toFixed(1)).join('')}" fill="none" stroke="${se.col}" stroke-width="${se.w}" ${se.dash ? 'stroke-dasharray="5 4"' : ''} stroke-linejoin="round"/>`;
+  g += `<line id="vl" y1="${T}" y2="${H - B}" stroke="var(--ink)" opacity="0"/>`;
+  svg.innerHTML = g;
+  $('legend').innerHTML = series.map(se => `<span><b style="background:${se.col}"></b>${esc(se.name)}${se.pin != null ? ` <button type="button" data-un="${se.pin}" aria-label="고정 해제">✕</button>` : ''}</span>`).join('');
+  svg.onpointermove = ev => {
+    const r = svg.getBoundingClientRect(), i = Math.max(0, Math.min(n, Math.round((ev.clientX - r.left - L) / (W - L - Rt) * n))), [y, m] = D.dates[s + i];
+    const vl = $('vl'); vl.setAttribute('x1', X(i)); vl.setAttribute('x2', X(i)); vl.setAttribute('opacity', .4);
+    const tip = $('tip'); tip.style.display = 'block';
+    tip.innerHTML = `<b>${y}년 ${m}월말</b><br>` + series.map(se => `<span style="color:${se.col}">■</span> ${fmtW(last.cap * se.eq[i])} <span class="small">${pct(se.eq[i] - 1, 0)}</span>`).join('<br>');
+    tip.style.left = Math.max(4, Math.min(ev.clientX - r.left + 14, W - tip.offsetWidth - 4)) + 'px'; tip.style.top = '12px';
+  };
+  svg.onpointerleave = () => { $('tip').style.display = 'none'; $('vl')?.setAttribute('opacity', 0); };
+}
+const ro = new ResizeObserver(draw); ro.observe($('svg'));
+
+function table() {
+  const { s, cap, series } = last, ss = series.map(x => stats(x.eq, s));
+  const rows = [['최종 금액', x => fmtW(cap * x.fin), 'fin'], ['CAGR', x => pct(x.cagr), 'cagr'], ['MDD', x => pct(x.mdd), 'mdd'], ['샤프지수', x => x.sharpe.toFixed(2), 'sharpe'], ['연 변동성', x => (x.vol * 100).toFixed(1) + '%', 'vol', 1], ['최고의 해', x => pct(x.bestY), 'bestY'], ['최악의 해', x => pct(x.worstY), 'worstY']];
+  $('stats').innerHTML = `<thead><tr><th>지표</th>${series.map(x => `<th><span style="color:${x.col}">■</span> ${esc(x.name)}</th>`).join('')}</tr></thead><tbody>` +
+    rows.map(([l, f, k, low]) => { const vs = ss.map(x => x[k]), bst = low ? Math.min(...vs) : Math.max(...vs); return `<tr><td>${l}</td>${ss.map(x => `<td class="num${x[k] === bst && ss.length > 1 ? ' good' : ''}">${f(x)}</td>`).join('')}</tr>`; }).join('') + '</tbody>';
+}
+
+function holdings(w, e) {
+  const [y, m] = D.dates[e], a = Object.entries(w).filter(x => x[1] > .001).sort((p, q) => q[1] - p[1]);
+  $('holdh').textContent = `${y}년 ${m}월말 보유 자산`;
+  $('hold').innerHTML = a.length ? a.map(([k, v]) => `<li><b>${esc(k)}</b> ${esc(D.NAME[k] || '')} <span class="num">${(v * 100).toFixed(1)}%</span></li>`).join('') : '<li>현금</li>';
+}
+
+function heat(eq, s) {
+  const m = {};
+  for (let i = 1; i < eq.length; i++) { const [y, mo] = D.dates[s + i]; (m[y] = m[y] || {})[mo] = eq[i] / eq[i - 1] - 1; }
+  const cell = (r, cls = '') => { if (r == null) return '<td></td>'; const a = Math.min(70, Math.abs(r) * 900); return `<td${cls} style="background:color-mix(in srgb,${r >= 0 ? 'var(--teal)' : 'var(--claret)'} ${a.toFixed(0)}%,transparent)">${(r * 100).toFixed(1)}</td>`; };
+  $('heat').innerHTML = `<thead><tr><th>연도</th>${Array.from({ length: 12 }, (_, i) => `<th>${i + 1}월</th>`).join('')}<th>연간</th></tr></thead><tbody>` +
+    Object.keys(m).map(y => { const yr = Object.values(m[y]).reduce((a, r) => a * (1 + r), 1) - 1; return `<tr><th>${y}</th>${Array.from({ length: 12 }, (_, i) => cell(m[y][i + 1])).join('')}${cell(yr, ' class="y"')}</tr>`; }).join('') + '</tbody>';
+}
+
+function bind() {
+  let tm; const later = () => { clearTimeout(tm); tm = setTimeout(compute, 120); };
+  $('tabs').onclick = e => { const b = e.target.closest('button'); if (!b) return; cat = b.dataset.c; renderCtl(); compute(); };
+  $('ctl').addEventListener('input', e => {
+    const t = e.target;
+    if (t.id === 'sel') { cur[cat] = t.value; renderCtl(); compute(); return; }
+    if (t.dataset.p) { const id = strat().id; (vals[id] = vals[id] || {})[t.dataset.p] = t.value; }
+    if (t.dataset.cu) custom[t.dataset.cu] = t.value;
+    if (t.dataset.ci != null) custom.c[+t.dataset.ci].on = t.checked;
+    if (t.dataset.cn != null) custom.c[+t.dataset.cn][t.dataset.f] = t.value;
+    later();
+  });
+  $('pin').onclick = () => { if (pins.length >= 3) pins.shift(); pins.push(build()); compute(); };
+  $('legend').onclick = e => { const b = e.target.closest('[data-un]'); if (b) { pins.splice(+b.dataset.un, 1); compute(); } };
+  $('reset').onclick = () => { pins = []; vals = {}; cat = 'alloc'; cur = { alloc: 'gem', factor: 'vm', tech: 'sma' }; setupYears(); $('cap').value = 1000; $('fee').value = .1; renderCtl(); compute(); };
+  const ax = l => { logY = l; $('log').setAttribute('aria-pressed', l); $('lin').setAttribute('aria-pressed', !l); draw(); };
+  $('lin').onclick = () => ax(false); $('log').onclick = () => ax(true);
+}
+
+(async () => {
+  await loadData();
+  if (!ST[cat] && cat !== 'custom') cat = 'alloc';
+  setupSource(); setupYears(); renderCtl(); bind(); compute();
+})();

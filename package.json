@@ -1,0 +1,8 @@
+{
+  "name": "invest-simulation-web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node tests/smoke.mjs && python3 tests/test_fetch.py"
+  }
+}

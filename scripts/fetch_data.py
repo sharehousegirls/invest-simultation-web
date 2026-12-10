@@ -1,0 +1,273 @@
+"""시세·재무 데이터를 모아 data/market.json 을 만든다.
+
+- 시세: Yahoo Finance(yfinance) 일간 데이터 → 월말 값
+    * 수익률 계산용: 배당·분할 반영 수정주가(Adj Close)
+    * 시가총액 계산용: 분할 이전 실제 주가(원주가)
+- 재무: SEC EDGAR XBRL companyfacts (무료, API 키 없음)
+    * 연간 순이익(10-K), 자본총계, 발행주식수를 '공시일' 기준으로 사용 → 미래 정보 사용 없음
+    * PER = 시가총액 / 최근 연간 순이익, PBR = 시가총액 / 최근 자본총계
+
+GitHub Actions에서 매달 자동 실행된다. 로컬 실행: python scripts/fetch_data.py
+"""
+from __future__ import annotations
+
+import datetime as dt
+import json
+import math
+import os
+import sys
+import time
+from pathlib import Path
+
+import pandas as pd
+
+ROOT = Path(__file__).resolve().parent.parent
+OUT = ROOT / "data" / "market.json"
+UNIVERSE = ROOT / "data" / "universe.txt"
+
+ETFS = ["SPY", "QQQ", "EFA", "EEM", "VNQ", "TLT", "IEF", "SHY", "GLD", "DBC"]
+FIRST_MONTH = "2006-12"  # 모든 ETF가 상장된 이후(DBC 2006년 2월 상장)
+DOWNLOAD_START = "2006-11-01"
+SEC_UA = os.environ.get("SEC_USER_AGENT", "invest-simulation-web research (github.com/sharehousegirls)")
+
+
+# ---------------------------------------------------------------- 시세
+def to_monthly(daily: pd.DataFrame) -> pd.DataFrame:
+    """일간 데이터 → 월말(해당 월 마지막 거래일) 값. 인덱스는 'YYYY-MM' 문자열."""
+    daily = daily.sort_index()
+    m = daily.groupby(daily.index.to_period("M")).last()
+    m.index = m.index.astype(str)
+    return m
+
+
+def split_factor(splits: pd.Series) -> pd.Series:
+    """각 날짜 이후에 일어난 분할 비율의 곱. 분할 반영 종가 × 이 값 = 당시 실제 주가."""
+    s = splits.fillna(0).astype(float)
+    s = s.where(s > 0, 1.0)
+    after = s[::-1].cumprod()[::-1].shift(-1).fillna(1.0)
+    return after
+
+
+def download_prices(tickers: list[str]) -> dict[str, pd.DataFrame]:
+    """티커별 일간 DataFrame(Adj Close, Close, Stock Splits)을 돌려준다."""
+    import yfinance as yf
+
+    out: dict[str, pd.DataFrame] = {}
+    for i in range(0, len(tickers), 20):
+        chunk = tickers[i:i + 20]
+        for attempt in range(3):
+            try:
+                df = yf.download(chunk, start=DOWNLOAD_START, auto_adjust=False, actions=True,
+                                 progress=False, threads=True, group_by="ticker")
+                break
+            except Exception as e:  # 네트워크 오류 재시도
+                print(f"  download retry {attempt + 1}: {e}", file=sys.stderr)
+                time.sleep(5 * (attempt + 1))
+        else:
+            continue
+        for t in chunk:
+            try:
+                sub = df[t] if isinstance(df.columns, pd.MultiIndex) else df
+                sub = sub[["Adj Close", "Close", "Stock Splits"]].dropna(subset=["Adj Close", "Close"])
+                if len(sub):
+                    out[t] = sub
+            except KeyError:
+                print(f"  no price data: {t}", file=sys.stderr)
+    return out
+
+
+def monthly_px(daily: pd.DataFrame) -> tuple[pd.Series, pd.Series]:
+    """(월말 수정주가, 월말 원주가)"""
+    d = daily.copy()
+    d["Raw"] = d["Close"] * split_factor(d["Stock Splits"])
+    m = to_monthly(d[["Adj Close", "Raw"]])
+    return m["Adj Close"], m["Raw"]
+
+
+# ---------------------------------------------------------------- 재무 (SEC EDGAR)
+def _days(a: str, b: str) -> int:
+    return (dt.date.fromisoformat(b) - dt.date.fromisoformat(a)).days
+
+
+def annual_values(facts: dict, tags: list[str], unit: str = "USD") -> list[tuple[str, str, float]]:
+    """10-K 연간(기간 330~400일) 값. 기간 종료일별로 가장 먼저 공시된 값만 남긴다. → [(filed, end, value)]"""
+    gaap = facts.get("facts", {}).get("us-gaap", {})
+    for tag in tags:
+        rows = gaap.get(tag, {}).get("units", {}).get(unit, [])
+        best: dict[str, tuple[str, float]] = {}
+        for r in rows:
+            if not str(r.get("form", "")).startswith("10-K") or "start" not in r:
+                continue
+            if not 330 <= _days(r["start"], r["end"]) <= 400:
+                continue
+            if r["end"] not in best or r["filed"] < best[r["end"]][0]:
+                best[r["end"]] = (r["filed"], float(r["val"]))
+        if best:
+            return sorted((f, e, v) for e, (f, v) in best.items())
+    return []
+
+
+def instant_values(facts: dict, tags: list[str], unit: str = "USD") -> list[tuple[str, str, float]]:
+    """10-K/10-Q 시점값(자본총계 등). 종료일별 최초 공시값. → [(filed, end, value)]"""
+    gaap = facts.get("facts", {}).get("us-gaap", {})
+    for tag in tags:
+        rows = gaap.get(tag, {}).get("units", {}).get(unit, [])
+        best: dict[str, tuple[str, float]] = {}
+        for r in rows:
+            if "start" in r or not str(r.get("form", "")).startswith(("10-K", "10-Q")):
+                continue
+            if r["end"] not in best or r["filed"] < best[r["end"]][0]:
+                best[r["end"]] = (r["filed"], float(r["val"]))
+        if best:
+            return sorted((f, e, v) for e, (f, v) in best.items())
+    return []
+
+
+def shares_values(facts: dict) -> list[tuple[str, str, float]]:
+    """발행주식수. 표지(dei)에 보통주 클래스가 여러 개면 같은 공시(accn) 안에서 합산한다."""
+    rows = facts.get("facts", {}).get("dei", {}).get("EntityCommonStockSharesOutstanding", {}).get("units", {}).get("shares", [])
+    by_accn: dict[str, list] = {}
+    for r in rows:
+        if not str(r.get("form", "")).startswith(("10-K", "10-Q")):
+            continue
+        a = by_accn.setdefault(r["accn"], [r["filed"], r["end"], 0.0])
+        a[2] += float(r["val"])
+        a[1] = max(a[1], r["end"])
+    out = sorted((f, e, v) for f, e, v in by_accn.values() if v > 0)
+    if out:
+        return out
+    return instant_values(facts, ["CommonStockSharesOutstanding"], "shares")
+
+
+def asof(series: list[tuple[str, str, float]], day: str) -> float:
+    """day 까지 공시된 값 중 기간 종료일이 가장 최근인 값."""
+    bestv, beste = math.nan, ""
+    for filed, end, v in series:
+        if filed > day:
+            break
+        if end >= beste:
+            beste, bestv = end, v
+    return bestv
+
+
+def month_end(ym: str) -> str:
+    y, m = int(ym[:4]), int(ym[5:7])
+    nxt = dt.date(y + (m == 12), m % 12 + 1, 1)
+    return (nxt - dt.timedelta(days=1)).isoformat()
+
+
+def fundamentals(facts: dict, months: list[str], raw: pd.Series) -> tuple[list, list, list]:
+    """월별 (PER, PBR, 시가총액[십억달러])"""
+    ni = annual_values(facts, ["NetIncomeLoss", "ProfitLoss", "NetIncomeLossAvailableToCommonStockholdersBasic"])
+    eq = instant_values(facts, ["StockholdersEquity", "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest"])
+    sh = shares_values(facts)
+    per, pbr, cap = [], [], []
+    for ym in months:
+        d = month_end(ym)
+        px = raw.get(ym, math.nan)
+        s = asof(sh, d)
+        mc = px * s if px == px and s == s else math.nan
+        n, e = asof(ni, d), asof(eq, d)
+        cap.append(mc / 1e9 if mc == mc else None)
+        per.append(mc / n if mc == mc and n == n and n > 0 else None)
+        pbr.append(mc / e if mc == mc and e == e and e > 0 else None)
+    return per, pbr, cap
+
+
+def sec_get(url: str):
+    import requests
+
+    for attempt in range(3):
+        try:
+            r = requests.get(url, headers={"User-Agent": SEC_UA, "Accept-Encoding": "gzip"}, timeout=30)
+            if r.status_code == 200:
+                return r.json()
+            if r.status_code == 404:
+                return None
+        except Exception as e:
+            print(f"  sec retry {attempt + 1}: {e}", file=sys.stderr)
+        time.sleep(1 + attempt * 2)
+    return None
+
+
+# ---------------------------------------------------------------- 조립
+def rnd(v, nd):
+    if v is None or (isinstance(v, float) and not math.isfinite(v)):
+        return None
+    return round(float(v), nd)
+
+
+def build(months: list[str], etf_px: dict[str, pd.Series], stocks: dict[str, dict]) -> dict:
+    return {
+        "updated": dt.date.today().isoformat(),
+        "meta": {
+            "price_source": "Yahoo Finance",
+            "fundamental_source": "SEC EDGAR",
+            "universe": "S&P 100 (current constituents)",
+        },
+        "dates": months,
+        "assets": {k: [rnd(s.get(m), 4) for m in months] for k, s in etf_px.items()},
+        "stocks": stocks,
+    }
+
+
+def main() -> int:
+    today = dt.date.today()
+    tickers = [l.split(",")[0].strip() for l in UNIVERSE.read_text().splitlines() if l.strip() and not l.startswith("#")]
+    print(f"ETF {len(ETFS)}, stocks {len(tickers)}")
+
+    daily = download_prices(ETFS + tickers)
+    cur = f"{today.year:04d}-{today.month:02d}"
+
+    etf_m = {}
+    for k in ETFS:
+        if k not in daily:
+            print(f"필수 ETF 데이터 없음: {k}", file=sys.stderr)
+            return 1
+        etf_m[k] = monthly_px(daily[k])[0]
+    last = min(s.index.max() for s in etf_m.values())
+    months = [m for m in etf_m["SPY"].index if FIRST_MONTH <= m <= last and m < cur]
+
+    names = {}
+    tick_map = sec_get("https://www.sec.gov/files/company_tickers.json") or {}
+    cik = {}
+    for row in tick_map.values():
+        cik[row["ticker"].upper()] = int(row["cik_str"])
+        names[row["ticker"].upper()] = row["title"]
+
+    stocks = {}
+    for t in tickers:
+        if t not in daily:
+            continue
+        adj, raw = monthly_px(daily[t])
+        px = [rnd(adj.get(m), 4) for m in months]
+        if sum(v is not None for v in px) < 13:
+            continue
+        per = pbr = cap = [None] * len(months)
+        c = cik.get(t.upper()) or cik.get(t.replace("-", ".").upper())
+        if c:
+            facts = sec_get(f"https://data.sec.gov/api/xbrl/companyfacts/CIK{c:010d}.json")
+            time.sleep(0.15)
+            if facts:
+                try:
+                    per, pbr, cap = fundamentals(facts, months, raw)
+                except Exception as e:
+                    print(f"  fundamentals failed {t}: {e}", file=sys.stderr)
+        stocks[t] = {
+            "n": names.get(t.upper(), t).title() if t.upper() in names else t,
+            "px": px,
+            "per": [rnd(v, 2) for v in per],
+            "pbr": [rnd(v, 3) for v in pbr],
+            "cap": [rnd(v, 2) for v in cap],
+        }
+        print(f"  {t}: {sum(v is not None for v in px)} months, PER {sum(v is not None for v in stocks[t]['per'])}")
+
+    data = build(months, etf_m, stocks)
+    OUT.parent.mkdir(exist_ok=True)
+    OUT.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")))
+    print(f"wrote {OUT} ({OUT.stat().st_size / 1e6:.2f} MB), {months[0]}..{months[-1]}, {len(stocks)} stocks")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

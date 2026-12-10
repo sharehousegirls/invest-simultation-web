@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>퀀트 백테스트 랩</title>
+<meta name="description" content="자산배분·팩터·기술적 지표·직접 조립 퀀트 전략을 과거 데이터로 백테스트하고 누적 수익률, CAGR, MDD, 샤프지수를 벤치마크와 비교하는 무료 시뮬레이터.">
+<meta name="claude:search" content="퀀트 투자 전략 백테스트 시뮬레이터. 자산배분, 팩터 투자, 기술적 지표, 직접 조립한 전략을 골라 과거 데이터에 적용하고 누적 수익률 그래프, CAGR·MDD·샤프지수, 월별 수익률 표로 벤치마크와 비교한다. 분홍 바탕에 청록·자주색 신문 그래픽 스타일의 웹 도구.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Libre+Franklin:wght@400;600;800&family=Noto+Sans+KR:wght@400;600;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/app.css">
+</head><body>
+
+<header class="band top"><div class="in">
+  <div class="brand"><i></i>퀀트 백테스트 랩 <span class="badge" id="badge">데이터 확인 중</span></div>
+  <h1 id="head">전략을 고르면 과거 결과를 바로 보여드려요</h1>
+  <p id="sub">자산배분 · 팩터 · 기술적 지표 · 직접 조립 전략을 같은 조건에서 벤치마크와 비교합니다.</p>
+</div></header>
+
+<section class="band" style="padding-top:8px"><div class="in main">
+  <div class="pic">
+    <div class="charttop">
+      <div class="legend" id="legend"></div>
+      <div class="seg" role="group" aria-label="세로축"><button id="lin" aria-pressed="false">선형</button><button id="log" aria-pressed="true">로그</button></div>
+    </div>
+    <div class="fig" id="fig"><svg id="svg" role="img" aria-label="누적 수익률 그래프"></svg><div id="tip"></div></div>
+    <p class="small" id="srcline">데이터를 불러오는 중…</p>
+  </div>
+
+  <form class="ctl" id="ctl" onsubmit="return false">
+    <div class="tabs" role="group" aria-label="전략 분류" id="tabs">
+      <button type="button" data-c="alloc" aria-pressed="true">자산배분</button><button type="button" data-c="factor" aria-pressed="false">팩터</button><button type="button" data-c="tech" aria-pressed="false">기술지표</button><button type="button" data-c="custom" aria-pressed="false">직접 조립</button>
+    </div>
+    <div id="pick"></div>
+    <div id="params"></div>
+    <hr>
+    <div class="row2">
+      <label class="f">시작 연도<select id="y0"></select></label>
+      <label class="f">종료 연도<select id="y1"></select></label>
+    </div>
+    <div class="row2">
+      <label class="f">초기 자금(만원)<input id="cap" type="number" min="10" step="10" value="1000" inputmode="numeric"></label>
+      <label class="f">매매 비용(%)<input id="fee" type="number" min="0" max="2" step="0.05" value="0.1" inputmode="decimal"></label>
+    </div>
+    <label class="f">비교 기준(벤치마크)<select id="bm"></select></label>
+    <div class="btns"><button type="button" class="btn pri" id="pin">이 전략 고정해서 비교</button><button type="button" class="btn" id="reset">초기화</button></div>
+    <p class="small" style="margin:8px 0 0">고정은 최대 3개까지. 조건을 바꾸면 그래프가 바로 다시 그려집니다.</p>
+  </form>
+</div></section>
+
+<section class="band" style="padding-top:0"><div class="in">
+  <h2>성과 지표</h2>
+  <div class="scroll"><table class="stats" id="stats"></table></div>
+  <p class="small">CAGR: 연평균 복리 수익률 · MDD: 고점 대비 최대 하락폭 · 샤프지수: 단기채 대비 초과수익 ÷ 변동성 (높을수록 효율적)</p>
+</div></section>
+
+<section class="band" style="padding-top:0"><div class="in">
+  <h2 id="holdh">마지막 달 보유 자산</h2>
+  <ul class="hold" id="hold"></ul>
+</div></section>
+
+<section class="band" style="padding-top:0"><div class="in">
+  <h2>월별 수익률</h2>
+  <div class="scroll"><table class="heat num" id="heat"></table></div>
+</div></section>
+
+<footer class="band foot"><div class="in">
+  <details><summary>데이터와 계산 방식</summary>
+    <ul id="method">
+      <li>신호는 매달 말까지의 데이터로만 계산하고 다음 달 수익률에 적용합니다(미래 데이터 사용 없음).</li>
+      <li>리밸런싱 때 바뀐 비중만큼 매매 비용을 차감하고, 리밸런싱 사이에는 비중이 가격에 따라 자연스럽게 변합니다.</li>
+      <li>재무 지표(PER·PBR·시가총액)는 공시일 기준으로, 그 시점에 실제로 알 수 있었던 값만 사용합니다.</li>
+    </ul>
+    <p class="small" id="srcdetail"></p>
+    <p class="small">투자 권유가 아닌 교육·연구용 시뮬레이션입니다. 과거 성과가 미래 수익을 보장하지 않습니다.</p>
+  </details>
+</div></footer>
+
+<script type="module" src="js/app.js"></script>
+</body></html>
