@@ -3,7 +3,7 @@
    PICTURE: 첫 화면의 큰 누적 수익률 선 그래프 (전략 vs 벤치마크)
    COLOUR/TYPE: 분홍 지면, 잉크, 청록=전략, 자주=비교 / Libre Franklin + Noto Sans KR
    LAYOUT: 상단 결론 제목 → 좌 조작판·우 차트 → 지표 표 → 월별 히트맵 */
-:root{color-scheme:light dark;--bg:light-dark(#ffe3dc,#1c1512);--card:light-dark(#fff3ee,#271d18);--ink:light-dark(#1a1817,#f4ebe6);--mute:light-dark(#66595a,#b5a59e);--line:light-dark(#ecc8bd,#43332c);--teal:light-dark(#0d7680,#43bac4);--claret:light-dark(#990f3d,#e9618a);--gray:light-dark(#8c7f7a,#90857f)}
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#16181b);--card:light-dark(#f6f7f8,#1f2226);--ink:light-dark(#1a1c1e,#eceef0);--mute:light-dark(#5f6368,#a9aeb4);--line:light-dark(#e1e4e8,#363a40);--teal:light-dark(#0d7680,#43bac4);--claret:light-dark(#990f3d,#e9618a);--gray:light-dark(#8c7f7a,#90857f)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 body{margin:0;word-break:keep-all;background:var(--bg);color:var(--ink);font:16px/1.55 "Libre Franklin","Noto Sans KR",system-ui,sans-serif;overflow-x:clip}
@@ -62,9 +62,8 @@ h2{font-size:clamp(22px,2.6vw,30px);line-height:1.15;margin-bottom:14px}
 .heat th,.heat td{padding:6px 4px;text-align:right;border:1px solid var(--bg)}
 .heat th{font-weight:600;color:var(--mute)}.heat td.y{font-weight:800;border-left:2px solid var(--ink)}
 
-/* 보유 종목 */
-.hold{display:flex;flex-wrap:wrap;gap:6px;margin:0;padding:0;list-style:none}
-.hold li{background:var(--card);border:1px solid var(--line);padding:4px 10px;border-radius:99px;font-size:14px}
+/* 보유 종목 (한 줄 요약) */
+.hold{margin:0;font-size:14px;line-height:1.8;color:var(--mute)}.hold b{color:var(--ink)}.hold>span{white-space:nowrap;color:var(--ink)}
 
 /* 푸터 */
 .foot{border-top:1px solid var(--line)}.foot details{max-width:75ch}.foot summary{cursor:pointer;font-weight:600;min-height:44px;display:flex;align-items:center}
@@ -77,6 +76,11 @@ h2{font-size:clamp(22px,2.6vw,30px);line-height:1.15;margin-bottom:14px}
 .rb.ok{border-top-color:var(--teal)}.rb.bad{border-top-color:var(--claret)}
 .rb b{font-size:15px}.rb.ok b{color:var(--teal)}.rb.bad b{color:var(--claret)}
 .rb p{margin:6px 0 0;font-size:14px}
+.rbt{border-collapse:collapse;font-size:14px;width:100%;max-width:760px}
+.rbt th,.rbt td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:left}.rbt th{font-weight:600;color:var(--mute);font-size:13px}
+.rbt td.num{text-align:right;white-space:nowrap}.rbt th:nth-child(2),.rbt th:nth-child(3){text-align:right}
+.rbt .ok{color:var(--teal);font-weight:700}.rbt .bad{color:var(--claret);font-weight:700}
+#robust .small{margin:8px 0 0}
 .mkt{margin-left:auto}.brand{flex-wrap:wrap}
 .tabs button[hidden]{display:none}
 
@@ -126,3 +130,4 @@ h2{font-size:clamp(22px,2.6vw,30px);line-height:1.15;margin-bottom:14px}
 .views{margin-left:auto}.views button{font-weight:600}.mkt{margin-left:0}
 .wrow{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:10px 0 4px}.wl{font-size:14px;font-weight:700;margin-right:4px}
 #view-sc{padding:0 max(5vw,16px) 40px}#view-sc>*{max-width:1240px;margin-left:auto;margin-right:auto}
+[hidden]{display:none!important}
