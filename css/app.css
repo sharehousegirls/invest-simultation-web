@@ -108,3 +108,32 @@ h2{font-size:clamp(22px,2.6vw,30px);line-height:1.15;margin-bottom:14px}
 .preset{margin-top:10px}
 .metrics{margin-top:10px;max-width:80ch}.metrics summary{cursor:pointer;font-weight:600;min-height:44px;display:flex;align-items:center}
 .metrics dt{font-weight:700;margin-top:10px}.metrics dd{margin:2px 0 0;font-size:14px}
+#trades summary{cursor:pointer;font-weight:600;min-height:44px;display:flex;align-items:center}
+
+/* 30초 전략 만들기 */
+.wizbtn{min-height:36px;font-size:14px;margin-left:auto}.mkt{margin-left:0}
+.wiz{position:fixed;inset:0;z-index:20;background:rgb(26 24 23/.45);display:grid;place-items:center;padding:16px;overflow:auto}
+.wiz[hidden]{display:none}
+.wbox{background:var(--card);width:min(860px,100%);border-radius:10px;padding:clamp(18px,3vw,32px);box-shadow:0 20px 60px rgb(0 0 0/.25);position:relative}
+.whead{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:16px;align-items:start;padding-right:36px}
+.whead h2{font-size:clamp(24px,3.4vw,34px);line-height:1.25;margin:0}.whead h2 em{font-style:normal;color:var(--claret)}
+.wside p{margin:0 0 8px;font-size:14px;text-align:right}
+.wtypes{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.wtypes button{min-height:40px;padding:0 14px;border:0;border-radius:6px;background:var(--bg);cursor:pointer;font-size:14px}
+.wtypes button[aria-pressed=true]{background:color-mix(in srgb,var(--claret) 14%,var(--card));color:var(--claret);font-weight:700}
+.wclose{position:absolute;top:12px;right:12px;width:40px;height:40px;border:0;background:none;font-size:20px;cursor:pointer;color:var(--mute)}
+.wsteps{display:flex;gap:14px;margin:14px 0 22px;font-size:13px;color:var(--mute)}
+.wsteps b{display:inline-grid;place-items:center;width:18px;height:18px;margin-right:5px;border-radius:3px;background:var(--line);color:var(--card);font-size:11px}
+.wsteps .on{color:var(--ink);font-weight:600}.wsteps .on b{background:var(--ink)}
+.wcards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr));gap:12px;position:relative}
+.wcards.many{grid-template-columns:repeat(auto-fit,minmax(min(100%,130px),1fr))}
+.wc{position:relative;text-align:left;background:var(--bg);border:1px solid var(--line);border-top:4px solid var(--teal);border-radius:4px;padding:16px;min-height:120px;cursor:pointer;display:flex;flex-direction:column;gap:6px;font:inherit;color:var(--ink)}
+.wc b{font-size:21px;color:var(--ink);line-height:1.2}.wc span{font-size:15px;color:var(--ink)}
+.wc[aria-pressed=true]{border-color:var(--claret);border-top-color:var(--claret);box-shadow:inset 0 0 0 1px var(--claret)}
+.wc[aria-pressed=true] b{color:var(--claret)}
+.wcards.res .wc{cursor:default}.wc strong{margin-top:auto;font-size:30px;font-variant-numeric:tabular-nums}
+.wc strong.up{color:var(--claret)}.wc strong.dn{color:var(--teal)}
+.wnav{display:flex;gap:8px;justify-content:center;margin-top:22px}.wnav .btn{min-width:110px}.wnav .btn[disabled]{opacity:.45;cursor:default}
+.wfig{position:relative;height:220px}.wfig svg{position:absolute;inset:0;width:100%;height:100%}
+.wchips{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}.wchips span{background:var(--bg);border-radius:8px;padding:10px 14px;font-size:13px;color:var(--mute)}.wchips b{display:block;font-size:17px;color:var(--ink)}
+@media(max-width:600px){.whead{grid-template-columns:minmax(0,1fr)}.wside p{text-align:left}.wtypes{justify-content:flex-start}.wc{min-height:90px}}

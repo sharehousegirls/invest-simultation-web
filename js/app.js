@@ -1,6 +1,6 @@
 import { D, loadData, ensureFields } from './data.js';
 import { run, stats } from './engine.js';
-import { STRATEGIES as ST, customStrategy } from './strategies.js';
+import { STRATEGIES as ST, customStrategy, SECTORS } from './strategies.js';
 import { FACTORS, SCORE_FIELDS, factorScores, rankAt, composite, peg, graham, trend, pegy, acqMult, high52, grahamDef, buffett } from './scores.js';
 
 // 점수 조합 전략 설정(기본값)
@@ -29,7 +29,8 @@ const save = () => { try { localStorage.setItem('qlab', JSON.stringify({ cat, cu
 
 const assetOpts = v => D.ETF.map(k => `<option value="${esc(k)}"${k === v ? ' selected' : ''}>${esc(k)} · ${esc(D.NAME[k])}</option>`).join('');
 const idxDec = y => D.dates.findIndex(d => d[0] === y - 1 && d[1] === 12);
-const strat = () => ST[cat].find(x => x.id === cur[cat]) || ST[cat][0];
+const list = c => ST[c].filter(x => !x.market || x.market === D.market);
+const strat = () => list(cat).find(x => x.id === cur[cat]) || list(cat)[0];
 
 function setupYears() {
   const ys = [...new Set(D.dates.map(d => d[0]))];
@@ -71,7 +72,7 @@ function renderCtl() {
   }
   const s = strat();
   const noFund = false; // 재무 데이터는 필요할 때 받으므로 받은 뒤 renderWarn()에서 판단
-  $('pick').innerHTML = `<label class="f">전략<select id="sel">${ST[cat].map(x => `<option value="${x.id}"${x.id === s.id ? ' selected' : ''}>${x.name}</option>`).join('')}</select></label>
+  $('pick').innerHTML = `<label class="f">전략<select id="sel">${list(cat).map(x => `<option value="${x.id}"${x.id === s.id ? ' selected' : ''}>${x.name}</option>`).join('')}</select></label>
     <p class="desc">${s.desc}${cat === 'factor' ? ` <span class="small">대상: ${D.source === 'real' ? `${D.UNIV} ${D.SK.length}개` : '가상 종목 40개'}${D.source === 'real' && (s.needs || []).length ? (s.custom ? ` · 재무 점수(가치·성장·수익성·배당)는 ${D.FUND_FROM}부터 있어, 그 전에는 모멘텀·안정성 점수로만 고릅니다` : ` · 재무 지표는 ${D.FUND_FROM}부터 있어 그 이전 기간은 현금으로 계산됩니다`) : ''}</span>` : ''}</p>
     <p class="desc warn" id="fundwarn"${noFund ? '' : ' hidden'}>이 전략에 필요한 재무 데이터가 아직 없어 결과가 현금으로 표시됩니다.</p>`;
   const v = vals[s.id] || {};
@@ -229,20 +230,34 @@ function drawDD() {
 }
 const ro2 = new ResizeObserver(drawDD); ro2.observe($('ddsvg'));
 
-// 리밸런싱 매매 내역
+// 리밸런싱 매매 내역: 한 줄 요약 + 접힌 표
 function trades(log) {
-  const rows = [];
-  for (let i = log.length - 1; i >= 0 && rows.length < 36; i--) {
-    const [t, w] = log[i], prev = i ? log[i - 1][1] : {};
-    const has = x => Object.keys(x).filter(k => x[k] > .0001);
-    const now = has(w), was = new Set(has(prev)), nowS = new Set(now);
+  const has = x => Object.keys(x).filter(k => x[k] > .0001);
+  const rows = [], since = {}, spans = [];
+  let events = 0, changed = 0, maxHold = 0;
+  log.forEach(([t, w], i) => {
+    const now = has(w), was = new Set(i ? has(log[i - 1][1]) : []), nowS = new Set(now);
+    maxHold = Math.max(maxHold, now.length);
+    const buy = now.filter(k => !was.has(k)), sell = [...was].filter(k => !nowS.has(k));
+    buy.forEach(k => (since[k] = t)); sell.forEach(k => { spans.push(t - since[k]); delete since[k]; });
+    if (i && (buy.length || sell.length)) { events++; changed += buy.length; }
+  });
+  const end = log.length ? (last?.e ?? log.at(-1)[0]) : 0;
+  Object.values(since).forEach(t0 => spans.push(end - t0));
+  const avgHold = spans.length ? spans.reduce((a, b) => a + b, 0) / spans.length : 0;
+  for (let i = log.length - 1; i >= 1 && rows.length < 36; i--) {
+    const [t, w] = log[i], prev = log[i - 1][1], now = has(w), was = new Set(has(prev)), nowS = new Set(now);
     const buy = now.filter(k => !was.has(k)), sell = [...was].filter(k => !nowS.has(k));
     if (!buy.length && !sell.length) continue;
-    const [y, m] = D.dates[t], nm = k => `${esc(k)}${D.SK.length && D.NAME[k] && !D.ETF.includes(k) ? ' ' + esc(D.NAME[k]) : ''}`;
+    const [y, m] = D.dates[t], nm = k => `${esc(k)}${D.NAME[k] && !D.ETF.includes(k) ? ' ' + esc(D.NAME[k]) : ''}`;
     rows.push(`<tr><td>${y}.${String(m).padStart(2, '0')}</td><td class="buy">${buy.map(nm).join(', ') || '–'}</td><td class="sell">${sell.map(nm).join(', ') || '–'}</td><td class="num">${now.length}</td></tr>`);
   }
-  $('trades').innerHTML = rows.length ? `<table class="trades"><thead><tr><th>월말</th><th>산 종목</th><th>판 종목</th><th>보유 수</th></tr></thead><tbody>${rows.join('')}</tbody></table>`
-    : '<p class="small">보유 자산이 바뀐 적이 없어요(비중만 원래대로 맞춤).</p>';
+  const single = maxHold <= 1;
+  $('tradesh').textContent = single ? '자산 전환 내역' : '리밸런싱 매매 내역';
+  $('tradesum').textContent = events
+    ? `${single ? '보유 자산을' : '종목을'} ${events}번 바꿨어요${single ? '' : ` · 한 번에 평균 ${(changed / events).toFixed(1)}개 교체`} · 평균 보유 기간 ${avgHold.toFixed(1)}개월`
+    : '보유 자산이 바뀐 적이 없어요(비중만 원래대로 맞춤).';
+  $('trades').innerHTML = rows.length ? `<details><summary>${single ? '언제 무엇으로 갈아탔는지' : '산 종목·판 종목'} 보기 (최근 ${rows.length}번)</summary><div class="scroll"><table class="trades"><thead><tr><th>월말</th><th>${single ? '들어간 자산' : '산 종목'}</th><th>${single ? '나온 자산' : '판 종목'}</th><th>보유 수</th></tr></thead><tbody>${rows.join('')}</tbody></table></div></details>` : '';
 }
 
 function table() {
@@ -391,6 +406,88 @@ function bind() {
   $('lin').onclick = () => ax(false); $('log').onclick = () => ax(true);
 }
 
+
+// ---------- 30초 전략 만들기 (젠포트식 질문 카드) ----------
+const WZ = {
+  trade: { l: '종목 고르기', steps: [
+    { q: '얼마로<br>시작해 볼까요?', k: 'cap', o: [[100, '100만원', '가볍게 시험해 보기'], [1000, '1,000만원', '본격적으로 해 보기'], [10000, '1억원', '크게 굴려 보기']] },
+    { q: '어떤 회사를<br>담고 싶나요?', k: 'style', o: [['value', '저평가', 'PER·PBR이 낮은 회사'], ['quality', '우량', '돈 잘 벌고 빚이 적은 회사'], ['momentum', '상승세', '최근 주가가 강한 회사'], ['dividend', '배당', '배당을 많이 주는 회사']] },
+    { q: '얼마마다<br>종목을 바꿀까요?', k: 'reb', o: [[1, '매달', '자주 점검하고 교체'], [3, '석 달마다', '분기에 한 번 교체'], [12, '1년마다', '느긋하게 한 번 교체']] },
+    { q: '몇 종목에<br>나눠 담을까요?', k: 'n', o: [[5, '5종목', '확신 있는 곳에 집중'], [10, '10종목', '적당히 나눠 담기'], [20, '20종목', '넓게 흩어 담기']] }] },
+  alloc: { l: '자산배분', us: true, steps: [
+    { q: '얼마로<br>시작해 볼까요?', k: 'cap', o: [[1000, '1,000만원', '차근차근 나눠 담기'], [10000, '1억원', '본격적으로 나눠 담기'], [100000, '10억원', '크게 나눠 담기']] },
+    { q: '흔들림을 얼마나<br>견딜 수 있나요?', k: 'risk', o: [['agg', '공격적으로', '큰 하락도 견디고 더 높은 수익을 노려요'], ['mid', '균형 있게', '수익과 안정 사이 중간쯤'], ['safe', '안정적으로', '수익을 조금 덜어도 손실을 줄여요']] },
+    { q: '매달 추가로<br>넣을까요?', k: 'dca', o: [[0, '추가 없음', '처음 금액만 굴리기'], [30, '월 30만원', '조금씩 쌓아 가기'], [100, '월 100만원', '부지런히 쌓아 가기']] }] },
+  sector: { l: '업종 투자', us: true, steps: [
+    { q: '얼마로<br>시작해 볼까요?', k: 'cap', o: [[100, '100만원', '가볍게 시험해 보기'], [1000, '1,000만원', '본격적으로 해 보기'], [10000, '1억원', '크게 굴려 보기']] },
+    { q: '관심 업종을<br>골라 주세요', k: 'sec', o: SECTORS.map(([v, l]) => [v, l.replace(/\(.*\)/, ''), (l.match(/\((.*)\)/) || [])[1] || '']) },
+    { q: '업종 안에서<br>무엇을 고를까요?', k: 'mode', o: [['mom', '상승세', '최근 1년 많이 오른 종목'], ['cap', '대표 기업', '업종에서 덩치가 큰 회사'], ['low', '차분한 종목', '주가가 덜 흔들리는 종목']] }] },
+};
+const STYLE_W = { value: { value: 3, quality: 1 }, quality: { quality: 2, safety: 2, value: 1 }, momentum: { momentum: 3, quality: 1 }, dividend: { dividend: 3, safety: 1 } };
+let wz = { type: 'trade', step: 0, a: {} };
+const won = x => Math.round(x * 1e4).toLocaleString('ko-KR') + '원';
+
+function wzOpen() { wz = { type: wz.type && (!WZ[wz.type].us || D.market === 'us') ? wz.type : 'trade', step: 0, a: {} }; $('wiz').hidden = false; document.body.style.overflow = 'hidden'; wzRender(); $('wizclose').focus(); }
+function wzClose() { $('wiz').hidden = true; document.body.style.overflow = ''; }
+function wzRender() {
+  const T = WZ[wz.type], st = T.steps[wz.step];
+  $('wiztypes').innerHTML = Object.entries(WZ).filter(([, t]) => !t.us || D.market === 'us').map(([k, t]) => `<button type="button" data-wt="${k}" aria-pressed="${k === wz.type}">${t.l}</button>`).join('');
+  $('wizsteps').innerHTML = ['질문', '계산', '결과'].map((l, i) => `<span class="${i === 0 ? 'on' : ''}"><b>${i + 1}</b>${l}</span>`).join('');
+  $('wizq').innerHTML = st.q;
+  $('wizbody').innerHTML = `<div class="wcards${st.o.length > 4 ? ' many' : ''}">${st.o.map(([v, big, small]) => `<button type="button" class="wc" data-wv="${v}" aria-pressed="${String(wz.a[st.k]) === String(v)}"><b>${big}</b><span>${small}</span></button>`).join('')}</div>
+    ${D.market === 'kr' ? '<p class="small">한국 시장에서는 종목 고르기만 할 수 있어요(자산배분·업종 투자는 미국 데이터 기준).</p>' : ''}`;
+  $('wiznav').innerHTML = `${wz.step ? '<button type="button" class="btn" data-wn="prev">이전</button>' : ''}<button type="button" class="btn pri" data-wn="next"${wz.a[st.k] == null ? ' disabled' : ''}>${wz.step === T.steps.length - 1 ? '계산해 보기' : '다음'}</button>`;
+}
+async function wzRun() {
+  const T = WZ[wz.type], a = wz.a;
+  $('wizsteps').innerHTML = ['질문', '계산', '결과'].map((l, i) => `<span class="${i <= 1 ? 'on' : ''}"><b>${i + 1}</b>${l}</span>`).join('');
+  $('wizq').innerHTML = '과거 데이터로<br>계산하는 중 <em id="wizpct">0%</em>';
+  $('wiznav').innerHTML = '';
+  $('wizbody').innerHTML = `<div class="wfig"><svg id="wizsvg" role="img" aria-label="백테스트 진행 그래프"></svg></div><div class="wchips">${T.steps.map(st => { const o = st.o.find(x => String(x[0]) === String(a[st.k])); return `<span><b>${o[1].replace(',', '')}</b>${st.q.replace(/<br>/g, ' ').replace(/[?？]/, '')}</span>`; }).join('')}</div>`;
+  // 설정을 본 화면에 적용하고 계산
+  pins = []; $('cap').value = a.cap; $('dca').value = a.dca || 0; setupYears();
+  if (wz.type === 'trade') { cat = 'factor'; cur.factor = 'multi'; vals.multi = { ...MULTI0, w: { value: 0, growth: 0, quality: 0, safety: 0, momentum: 0, dividend: 0, ...STYLE_W[a.style] }, min: {}, n: a.n, reb: a.reb, capPct: '', bySector: false, wt: 'eq' }; }
+  if (wz.type === 'alloc') { cat = 'alloc'; cur.alloc = { agg: 'gem', mid: 'gtaa', safe: 'rp' }[a.risk]; }
+  if (wz.type === 'sector') { cat = 'factor'; cur.factor = 'sector'; vals.sector = { sec: a.sec, mode: a.mode, n: 10, reb: 3 }; }
+  renderCtl(); await compute();
+  const se = last.series[0], val = last.dca ? se.money : se.eq.map(x => x * last.cap), st = stats(se.eq, last.s);
+  // 그래프가 그려지는 모습
+  const svg = $('wizsvg'), W = svg.clientWidth || 600, H = svg.clientHeight || 220, n = val.length - 1;
+  const lo = Math.min(...val), hi = Math.max(...val), X = i => 8 + (W - 16) * i / n, Y = v => 10 + (H - 20) * (1 - (Math.log(v) - Math.log(lo)) / (Math.log(hi) - Math.log(lo) || 1));
+  const d = val.map((v, i) => (i ? 'L' : 'M') + X(i).toFixed(1) + ',' + Y(v).toFixed(1)).join('');
+  svg.innerHTML = `<line x1="8" x2="${W - 8}" y1="${Y(val[0])}" y2="${Y(val[0])}" stroke="var(--line)"/><path id="wizpath" d="${d}" fill="none" stroke="var(--teal)" stroke-width="2.5"/>`;
+  const path = $('wizpath'), len = path.getTotalLength ? path.getTotalLength() : 0, quick = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  await new Promise(res => {
+    const t0 = performance.now(), dur = quick ? 0 : 1800;
+    const tick = now => { const p = dur ? Math.min(1, (now - t0) / dur) : 1; if (len) { path.style.strokeDasharray = len; path.style.strokeDashoffset = len * (1 - p); } const el = $('wizpct'); if (el) el.textContent = `${Math.round(p * 100)}%`; p < 1 ? requestAnimationFrame(tick) : res(); };
+    requestAnimationFrame(tick);
+  });
+  const fin = val.at(-1), inv = last.dca ? last.invested.at(-1) : last.cap, [y0] = D.dates[last.s + 1], [y1, m1] = D.dates[last.e];
+  $('wizsteps').innerHTML = ['질문', '계산', '결과'].map((l, i) => `<span class="on"><b>${i + 1}</b>${l}</span>`).join('');
+  $('wizq').innerHTML = last.dca ? `원금 ${fmtW(inv)}을 넣었다면<br>지금 <em>${fmtW(fin)}</em>` : `${fmtW(last.cap)}으로 시작했다면<br>지금 <em>${fmtW(fin)}</em>`;
+  $('wizbody').innerHTML = `<p class="small">${esc(se.name)} · ${y0}년 1월 ~ ${y1}년 ${m1}월</p><div class="wcards res">
+    <div class="wc"><b>총 수익률</b><span>${y0}년 1월부터</span><strong class="${fin >= inv ? 'up' : 'dn'}">${pct(fin / inv - 1)}</strong></div>
+    <div class="wc"><b>연평균 수익률</b><span>CAGR</span><strong class="${st.cagr >= 0 ? 'up' : 'dn'}">${pct(st.cagr)}</strong></div>
+    <div class="wc"><b>최대 낙폭</b><span>MDD · 고점에서 가장 많이 빠진 폭</span><strong>${pct(st.mdd)}</strong></div></div>
+    <p class="small">과거 데이터로 계산한 결과예요. 미래 수익을 보장하지 않아요.${wz.type !== 'alloc' ? ' 지금 상장된 종목만으로 계산해서(생존 편향) 실제보다 좋게 나올 수 있어요.' : ''}</p>`;
+  $('wiznav').innerHTML = '<button type="button" class="btn" data-wn="again">처음부터 다시</button><button type="button" class="btn pri" data-wn="detail">이 전략 자세히 보기</button>';
+}
+function wzBind() {
+  $('wizopen').onclick = wzOpen; $('wizclose').onclick = wzClose;
+  $('wiz').addEventListener('keydown', e => { if (e.key === 'Escape') wzClose(); });
+  $('wiz').addEventListener('click', e => {
+    if (e.target.id === 'wiz') return wzClose();
+    const ty = e.target.closest('[data-wt]'); if (ty) { wz = { type: ty.dataset.wt, step: 0, a: {} }; return wzRender(); }
+    const c = e.target.closest('[data-wv]'); if (c) { const st = WZ[wz.type].steps[wz.step]; const o = st.o.find(x => String(x[0]) === c.dataset.wv); wz.a[st.k] = o[0]; return wzRender(); }
+    const n = e.target.closest('[data-wn]'); if (!n) return;
+    const T = WZ[wz.type], act = n.dataset.wn;
+    if (act === 'prev') { wz.step--; wzRender(); }
+    else if (act === 'next') { if (wz.step < T.steps.length - 1) { wz.step++; wzRender(); } else wzRun(); }
+    else if (act === 'again') { wz = { type: wz.type, step: 0, a: {} }; wzRender(); }
+    else if (act === 'detail') { wzClose(); $('fig').scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+  });
+}
+
 async function switchMarket(m) {
   $('srcline').textContent = '데이터를 불러오는 중…';
   const ok = await loadData(m);
@@ -405,7 +502,9 @@ async function switchMarket(m) {
 (async () => {
   let m = 'us'; try { m = localStorage.getItem('qlab-mkt') || 'us'; } catch (e) { /* 무시 */ }
   if (!ST[cat] && cat !== 'custom') cat = 'alloc';
-  bind();
+  bind(); wzBind();
   $('mkt').onclick = e => { const b = e.target.closest('button'); if (b && b.dataset.m !== D.market) switchMarket(b.dataset.m); };
   await switchMarket(m);
+  let seen = false; try { seen = !!localStorage.getItem('qlab-wiz'); localStorage.setItem('qlab-wiz', '1'); } catch (e) { /* 무시 */ }
+  if (!seen && !location.hash) wzOpen(); // 처음 온 사람에게는 30초 전략 만들기부터
 })();

@@ -9,7 +9,10 @@ const pReb = v => ({ k: 'reb', l: '리밸런싱 주기', type: 'sel', v, opts: [
 const pN = { k: 'n', l: '보유 종목 수', v: 10, min: 3, max: 30 };
 const hold = (a, ok) => (ok ? { [a]: 1 } : { [D.CASH]: 1 });
 const m121 = (k, t) => (t < 12 ? NaN : D.P[k][t - 1] / D.P[k][t - 12] - 1);
-const pos = v => (v > 0 ? v : NaN); // 적자 기업(PER 음수)은 제외
+const pos = v => (v > 0 ? v : NaN);
+// S&P 500 업종(GICS) → 한국어
+export const SECTORS = [['Information Technology', '정보기술(반도체·소프트웨어)'], ['Health Care', '헬스케어'], ['Financials', '금융'], ['Consumer Discretionary', '경기소비재(자동차·유통)'],
+  ['Communication Services', '커뮤니케이션(인터넷·미디어)'], ['Industrials', '산업재'], ['Consumer Staples', '필수소비재'], ['Energy', '에너지'], ['Utilities', '유틸리티'], ['Real Estate', '부동산'], ['Materials', '소재']]; // 적자 기업(PER 음수)은 제외
 const off = x => x === '' || x == null || Number.isNaN(+x); // 빈 조건은 사용 안 함
 
 export const STRATEGIES = {
@@ -91,6 +94,9 @@ export const STRATEGIES = {
       fn: p => t => topN((k, t) => (D.EY[k]?.[t] > 0 ? D.EY[k][t] : NaN), t, p.n) },
     { id: 'high52', needs: [], name: '52주 신고가 근접(조지·황)', desc: '주가가 최근 12개월 최고가에 가장 가까운 종목을 담습니다. 신고가 근처 종목이 계속 오르는 경향을 보인 조지·황(2004) 연구를 따른 모멘텀 전략이에요.', ps: [pN, pReb(1)],
       fn: p => t => topN((k, t) => high52(k, t), t, p.n) },
+    { id: 'sector', market: 'us', needs: ['cap'], name: '업종 투자(다이렉트 인덱싱)', desc: '고른 업종(S&P 500 기준 분류) 안에서 성향에 맞게 종목을 골라 같은 비중으로 담습니다. 공격형은 최근 1년 많이 오른 종목, 중립형은 시가총액이 큰 대표 종목, 안정형은 덜 흔들리는 종목을 골라요.',
+      ps: [{ k: 'sec', l: '업종', type: 'sel', v: 'Information Technology', opts: SECTORS }, { k: 'mode', l: '성향', type: 'sel', v: 'cap', opts: [['mom', '공격형(모멘텀)'], ['cap', '중립형(대표 종목)'], ['low', '안정형(저변동)']] }, { ...pN, v: 10 }, pReb(3)],
+      fn: p => t => topN((k, t) => (D.SECTOR[k] !== p.sec ? NaN : p.mode === 'mom' ? m121(k, t) : p.mode === 'low' ? -vol(k, t, 12) : D.CAP[k]?.[t]), t, p.n) },
     { id: 'roe', needs: ['roe'], name: '고ROE(우량주)', desc: '자기자본이익률(ROE)이 가장 높은 종목을 담습니다.', ps: [pN, pReb(3)], fn: p => t => topN((k, t) => D.ROE[k]?.[t], t, p.n) },
     { id: 'vm', needs: ['per'], name: '밸류+모멘텀 결합', desc: '저PER 순위와 모멘텀 순위를 더해 합산 순위가 높은 종목을 담습니다.', ps: [pN, pReb(3)],
       fn: p => t => { if (t < 12) return {}; const a = rankOf((k, t) => -pos(D.PER[k][t]), t), b = rankOf(m121, t); return topN(k => (k in a && k in b ? -(a[k] + b[k]) : NaN), t, p.n); } },

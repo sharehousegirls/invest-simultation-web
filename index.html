@@ -10,6 +10,7 @@
 
 <header class="band top"><div class="in">
   <div class="brand"><i></i>퀀트 백테스트 랩 <span class="badge" id="badge">데이터 확인 중</span>
+    <button type="button" class="btn pri wizbtn" id="wizopen">질문으로 전략 만들기</button>
     <span class="seg mkt" role="group" aria-label="시장" id="mkt"><button data-m="us" aria-pressed="true">미국</button><button data-m="kr" aria-pressed="false">한국</button></span></div>
   <p class="small" id="mktmsg" hidden>한국 데이터를 아직 준비 중이에요. 미국 데이터로 보여드릴게요.</p>
   <h1 id="head">전략을 고르면 과거 결과를 바로 보여드려요</h1>
@@ -98,9 +99,9 @@
 </div></section>
 
 <section class="band" style="padding-top:0"><div class="in">
-  <h2>리밸런싱 매매 내역</h2>
-  <p class="small" style="margin-top:-6px">리밸런싱 때마다 새로 산 종목과 판 종목이에요(최근 순).</p>
-  <div class="scroll" id="trades"></div>
+  <h2 id="tradesh">리밸런싱 매매 내역</h2>
+  <p id="tradesum" style="margin:-4px 0 8px"></p>
+  <div id="trades"></div>
 </div></section>
 
 <section class="band" style="padding-top:0"><div class="in">
@@ -119,6 +120,16 @@
     <p class="small">투자 권유가 아닌 교육·연구용 시뮬레이션입니다. 과거 성과가 미래 수익을 보장하지 않습니다.</p>
   </details>
 </div></footer>
+
+<div class="wiz" id="wiz" hidden role="dialog" aria-modal="true" aria-labelledby="wizq">
+  <div class="wbox">
+    <div class="whead"><h2 id="wizq"></h2><div class="wside"><p>질문 몇 개로 나만의 전략 시험해 보기</p><div class="wtypes" id="wiztypes"></div></div>
+      <button type="button" class="wclose" id="wizclose" aria-label="닫기">✕</button></div>
+    <div class="wsteps" id="wizsteps"></div>
+    <div id="wizbody"></div>
+    <div class="wnav" id="wiznav"></div>
+  </div>
+</div>
 
 <script type="module" src="js/app.js"></script>
 </body></html>
