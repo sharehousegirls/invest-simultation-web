@@ -96,15 +96,39 @@ def naver_top(sosok: int, n: int = 100) -> list[tuple[str, str]]:
     return out[:n]
 
 
+def naver_api_top(market: str, n: int = 100) -> list[tuple[str, str]]:
+    """네이버 모바일 증권 JSON (시가총액 순). market: KOSPI | KOSDAQ"""
+    import requests
+
+    out: list[tuple[str, str]] = []
+    for page in range(1, 4):
+        r = requests.get(f"https://m.stock.naver.com/api/stocks/marketValue/{market}",
+                         params={"page": page, "pageSize": 100}, headers=UA_BROWSER, timeout=30)
+        DIAG.setdefault("naver_api", []).append(f"{market} p{page} HTTP {r.status_code}")
+        j = r.json()
+        items = j.get("stocks") if isinstance(j, dict) else j
+        for it in items or []:
+            code, name = str(it.get("itemCode", "")), str(it.get("stockName", "")).strip()
+            kind = str(it.get("stockEndType", "stock")).lower()
+            if len(code) == 6 and code.endswith("0") and kind == "stock" and "스팩" not in name and code not in [c for c, _ in out]:
+                out.append((code, name))
+        if len(out) >= n or not items:
+            break
+        time.sleep(0.5)
+    return out[:n]
+
+
 def kr_universe() -> list[tuple[str, str, str]]:
-    try:
-        rows = [(c, n, "KOSPI") for c, n in naver_top(0)] + [(c, n, "KOSDAQ") for c, n in naver_top(1)]
-        if len(rows) >= 150:
-            UNIVERSE.write_text("code,name,market\n" + "\n".join(f"{c},{n.replace(',', ' ')},{m}" for c, n, m in rows) + "\n")
-            return rows
-        print(f"  네이버 순위가 {len(rows)}개뿐이라 저장된 목록 사용", file=sys.stderr)
-    except Exception as e:
-        print(f"  네이버 순위 수집 실패: {e}", file=sys.stderr)
+    for label, fn in (("naver_api", lambda: [(c, n, "KOSPI") for c, n in naver_api_top("KOSPI")] + [(c, n, "KOSDAQ") for c, n in naver_api_top("KOSDAQ")]),
+                      ("naver_html", lambda: [(c, n, "KOSPI") for c, n in naver_top(0)] + [(c, n, "KOSDAQ") for c, n in naver_top(1)])):
+        try:
+            rows = fn()
+            print(f"  {label}: {len(rows)}개")
+            if len(rows) >= 150:
+                UNIVERSE.write_text("code,name,market\n" + "\n".join(f"{c},{n.replace(',', ' ')},{m}" for c, n, m in rows) + "\n")
+                return rows
+        except Exception as e:
+            print(f"  {label} 실패: {type(e).__name__}: {e}", file=sys.stderr)
     if not UNIVERSE.exists():
         return []
     return [tuple(l.split(",")[:3]) for l in UNIVERSE.read_text().splitlines()[1:] if l.strip()]

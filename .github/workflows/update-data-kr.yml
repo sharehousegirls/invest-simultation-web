@@ -30,16 +30,23 @@ jobs:
           cache-dependency-path: scripts/requirements.txt
       - run: pip install -r scripts/requirements.txt
       - name: Test transforms
-        run: python tests/test_kr.py
+        run: |
+          set -o pipefail
+          mkdir -p data/logs
+          python tests/test_kr.py 2>&1 | tee data/logs/kr.log
       - name: Fetch Korean data
         env:
           DART_API_KEY: ${{ secrets.DART_API_KEY }}
-        run: python scripts/fetch_kr.py
-      - name: Commit data
+        run: |
+          set -o pipefail
+          python -u scripts/fetch_kr.py 2>&1 | tee -a data/logs/kr.log
+      - name: Commit data (and log)
+        if: always()
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add data/kr data/universe_kr.csv 2>/dev/null || true
+          echo "result: ${{ job.status }} at $(date -u +%FT%TZ)" >> data/logs/kr.log
+          for p in data/kr data/universe_kr.csv data/logs; do [ -e "$p" ] && git add "$p"; done
           if git diff --cached --quiet; then echo "no changes"; exit 0; fi
-          git commit -m "data: 한국 시세·재무 데이터 갱신 ($(date -u +%Y-%m-%d))"
+          git commit -m "data: 한국 시세·재무 데이터 갱신 ($(date -u +%Y-%m-%d), ${{ job.status }})"
           for i in 1 2 3; do git pull --rebase -q && git push && break; sleep 5; done
