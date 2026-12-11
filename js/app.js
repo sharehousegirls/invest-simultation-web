@@ -278,7 +278,8 @@ function trades(log) {
   $('tradesum').textContent = events
     ? `${single ? '보유 자산을' : '종목을'} ${events}번 바꿨어요${single ? '' : ` · 한 번에 평균 ${(changed / events).toFixed(1)}개 교체`} · 평균 보유 기간 ${avgHold.toFixed(1)}개월`
     : '보유 자산이 바뀐 적이 없어요(비중만 원래대로 맞춤).';
-  $('trades').innerHTML = rows.length ? `<details><summary>${single ? '언제 무엇으로 갈아탔는지' : '산 종목·판 종목'} 보기 (최근 ${rows.length}번)</summary><div class="scroll"><table class="trades"><thead><tr><th>월말</th><th>${single ? '들어간 자산' : '산 종목'}</th><th>${single ? '나온 자산' : '판 종목'}</th><th>보유 수</th></tr></thead><tbody>${rows.join('')}</tbody></table></div></details>` : '';
+  rows.reverse(); // 시간 순(위가 오래된 것)
+  $('trades').innerHTML = rows.length ? `<details><summary>${single ? '언제 무엇으로 갈아탔는지' : '산 종목·판 종목'} 보기 (최근 ${rows.length}번, 시간 순)</summary><div class="scroll"><table class="trades"><thead><tr><th>월말</th><th>${single ? '들어간 자산' : '산 종목'}</th><th>${single ? '나온 자산' : '판 종목'}</th><th>보유 수</th></tr></thead><tbody>${rows.join('')}</tbody></table></div></details>` : '';
 }
 
 function table() {
