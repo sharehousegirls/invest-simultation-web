@@ -76,7 +76,7 @@ const hasFund = id => {
   return D.SK.some(k => (src[k] || []).some(v => isFinite(v)));
 };
 
-function build() {
+function build(over = {}) {
   if (cat === 'custom') {
     const u = JSON.parse(JSON.stringify(custom));
     if (!D.P[u.a]) u.a = 'SPY'; if (!D.P[u.alt]) u.alt = 'SHY';
@@ -84,7 +84,7 @@ function build() {
   }
   const s = strat(), p = {};
   s.ps.forEach(q => {
-    const v = (vals[s.id] || {})[q.k] ?? q.v;
+    const v = over[q.k] ?? (vals[s.id] || {})[q.k] ?? q.v;
     if (q.type === 'asset') p[q.k] = D.P[v] ? v : 'SPY';
     else if (q.type === 'sel') p[q.k] = isNaN(+v) ? v : +v;
     else if (q.opt) p[q.k] = v === '' || v == null || isNaN(+v) ? NaN : Math.min(q.max, Math.max(q.min, +v));
@@ -108,6 +108,7 @@ async function compute() {
   series.push({ name: '벤치마크 ' + bm, eq: run(() => ({ [bm]: 1 }), s, e, 1, 0).eq, col: 'var(--gray)', w: 2, dash: 1 });
   last = { s, e, cap, series };
   draw(); table(); heat(series[0].eq, s); holdings(r0.last, e);
+  robust(me, s, e, fee, bm, series[0].eq, series.at(-1).eq);
   const st = stats(series[0].eq, s), sb = stats(series.at(-1).eq, s), [ey, em] = D.dates[e];
   $('head').textContent = `${me.name}: ${fmtW(cap)}이 ${fmtW(cap * st.fin)}으로, 연 ${pct(st.cagr)}`;
   $('sub').textContent = `${a}년 1월 – ${ey}년 ${em}월 · 같은 기간 ${bm}는 연 ${pct(sb.cagr)} · 최대 낙폭 ${pct(st.mdd)} (벤치마크 ${pct(sb.mdd)})`;
@@ -152,6 +153,47 @@ function table() {
   const rows = [['최종 금액', x => fmtW(cap * x.fin), 'fin'], ['CAGR', x => pct(x.cagr), 'cagr'], ['MDD', x => pct(x.mdd), 'mdd'], ['샤프지수', x => x.sharpe.toFixed(2), 'sharpe'], ['연 변동성', x => (x.vol * 100).toFixed(1) + '%', 'vol', 1], ['최고의 해', x => pct(x.bestY), 'bestY'], ['최악의 해', x => pct(x.worstY), 'worstY']];
   $('stats').innerHTML = `<thead><tr><th>지표</th>${series.map(x => `<th><span style="color:${x.col}">■</span> ${esc(x.name)}</th>`).join('')}</tr></thead><tbody>` +
     rows.map(([l, f, k, low]) => { const vs = ss.map(x => x[k]), bst = low ? Math.min(...vs) : Math.max(...vs); return `<tr><td>${l}</td>${ss.map(x => `<td class="num${x[k] === bst && ss.length > 1 ? ' good' : ''}">${f(x)}</td>`).join('')}</tr>`; }).join('') + '</tbody>';
+}
+
+// 강건성 점검 (backtest-expert 방법론: 비용 가중, 파라미터 고원, 기간 분할, 연도별 일관성)
+function robust(me, s, e, fee, bm, eq, beq) {
+  const cg = x => stats(x, 0).cagr, base = cg(eq), bcg = cg(beq);
+  const card = (ok, title, body) => `<div class="rb ${ok === true ? 'ok' : ok === false ? 'bad' : ''}"><b>${ok === true ? '통과' : ok === false ? '주의' : '참고'} · ${title}</b><p>${body}</p></div>`;
+  const out = [];
+  // 1) 비용 2배 + 슬리피지 0.1%
+  const c2 = cg(run(me.wf(), s, e, me.reb, fee * 2 + .001).eq);
+  const costOk = c2 > 0 && base - c2 <= .015;
+  out.push(card(costOk, '비용 2배', `매매 비용을 2배로 올리고 체결 손실 0.1%를 더하면 연 ${pct(c2)} (원래 ${pct(base)}). ${costOk ? '비용에 크게 흔들리지 않아요.' : c2 <= 0 ? '비용을 감당하지 못해요.' : '비용에 따라 성과가 꽤 깎여요. 매매가 잦은 전략이에요.'}`));
+  // 2) 파라미터 민감도
+  const st = cat === 'custom' ? null : strat();
+  const np = st ? st.ps.filter(q => !q.type && (!q.opt || !Number.isNaN(parseFloat((vals[st.id] || {})[q.k] ?? q.v)))).slice(0, 3) : [];
+  if (np.length) {
+    const rs = [];
+    for (const q of np) for (const m of [.5, .75, 1.25, 1.5]) {
+      const cur = +(((vals[st.id] || {})[q.k]) ?? q.v); let v = cur * m;
+      v = (q.step || 1) >= 1 ? Math.round(v) : +v.toFixed(2); v = Math.min(q.max, Math.max(q.min, v)); if (v === cur) continue;
+      const b = build({ [q.k]: v }); rs.push([q.l, v, cg(run(b.wf(), s, e, b.reb, fee).eq)]);
+    }
+    const lo = Math.min(...rs.map(r => r[2])), hi = Math.max(...rs.map(r => r[2]));
+    const ok = lo > 0 && lo > base * .5;
+    out.push(card(ok, '파라미터 민감도', `${np.map(q => `‘${q.l}’`).join(', ')} 값을 50~150%로 바꿔 ${rs.length}번 돌린 결과 연 ${pct(lo)} ~ ${pct(hi)}. ${ok ? '값을 바꿔도 성과가 안정적인 고원 형태예요.' : '특정 값에서만 잘 되는 과최적화 가능성이 있어요.'}`));
+  }
+  // 3) 기간 분할
+  const mid = Math.floor((s + e) / 2), a1 = cg(run(me.wf(), s, mid, me.reb, fee).eq), a2 = cg(run(me.wf(), mid, e, me.reb, fee).eq);
+  const b1 = cg(run(() => ({ [bm]: 1 }), s, mid, 1, 0).eq), b2 = cg(run(() => ({ [bm]: 1 }), mid, e, 1, 0).eq);
+  const [y1] = D.dates[mid];
+  out.push(card((a1 >= b1) === (a2 >= b2) ? (a1 >= b1) : false, '기간 분할', `전반부(~${y1}년) 연 ${pct(a1)} vs 벤치마크 ${pct(b1)}, 후반부 연 ${pct(a2)} vs ${pct(b2)}. ${(a1 >= b1) && (a2 >= b2) ? '두 기간 모두 벤치마크를 이겼어요.' : (a1 < b1) && (a2 < b2) ? '두 기간 모두 벤치마크에 졌어요.' : '한쪽 기간에만 강해서 시기 운이 섞였을 수 있어요.'}`));
+  // 4) 연도별 일관성
+  const yr = (q) => { const m = {}; for (let i = 1; i < q.length; i++) { const y = D.dates[s + i][0]; m[y] = (m[y] || 1) * q[i] / q[i - 1]; } return m; };
+  const ys = yr(eq), yb = yr(beq), ks = Object.keys(ys), win = ks.filter(y => ys[y] >= yb[y]).length, pos = ks.filter(y => ys[y] >= 1).length;
+  out.push(card(win / ks.length >= .5, '연도별 일관성', `${ks.length}년 중 ${win}년 벤치마크를 이겼고, ${pos}년 수익이 났어요.`));
+  // 5) 데이터 한계
+  const notes = [];
+  if (D.source !== 'real') notes.push('가상 샘플 데이터라 실제 성과가 아니에요.');
+  if (D.source === 'real' && cat === 'factor') notes.push('현재 S&P 500 구성 종목만 대상이라 과거에 빠진 종목이 없는 생존 편향이 있어요(성과가 실제보다 좋게 보일 수 있음).');
+  if (D.source === 'real' && (me.needs || []).length) notes.push('재무 지표는 2010년 무렵부터 있어 그 이전은 현금으로 계산돼요.');
+  if (notes.length) out.push(card(null, '데이터 한계', notes.join(' ')));
+  $('robust').innerHTML = out.join('');
 }
 
 function holdings(w, e) {
