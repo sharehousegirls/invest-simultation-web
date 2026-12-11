@@ -224,6 +224,9 @@ def sec_get(url: str):
             if r.status_code == 404:
                 return None
             print(f"  sec HTTP {r.status_code}: {url}", file=sys.stderr)
+            if "body" not in SEC_DIAG:
+                import re as _re
+                SEC_DIAG["body"] = _re.sub(r"\s+", " ", _re.sub(r"<[^>]+>", " ", r.text))[:300]
         except Exception as e:
             print(f"  sec retry {attempt + 1}: {e}", file=sys.stderr)
             if len(SEC_DIAG["errors"]) < 5:
@@ -315,7 +318,8 @@ def main() -> int:
     nf = sum(any(v is not None for v in x["per"]) for x in stocks.values())
     print(f"재무 데이터가 있는 종목: {nf}/{len(stocks)}")
     data = build(months, etf_m, stocks)
-    data["meta"]["sec_diag"] = {**SEC_DIAG, "tickers_in_map": len(cik), "with_fundamentals": nf}
+    data["meta"]["sec_diag"] = {**SEC_DIAG, "tickers_in_map": len(cik), "with_fundamentals": nf,
+                                "ua_from_secret": bool(os.environ.get("SEC_USER_AGENT")), "ua_has_email": "@" in SEC_UA}
     OUT.parent.mkdir(exist_ok=True)
     OUT.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")))
     print(f"wrote {OUT} ({OUT.stat().st_size / 1e6:.2f} MB), {months[0]}..{months[-1]}, {len(stocks)} stocks")
