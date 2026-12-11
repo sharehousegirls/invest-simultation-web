@@ -199,19 +199,27 @@ def fundamentals(facts: dict, months: list[str], raw: pd.Series) -> tuple[list, 
     return per, pbr, cap
 
 
+SEC_DIAG: dict = {"requests": 0, "ok": 0, "status": {}, "errors": []}
+
+
 def sec_get(url: str):
     import requests
 
     for attempt in range(3):
         try:
             r = requests.get(url, headers={"User-Agent": SEC_UA, "Accept-Encoding": "gzip"}, timeout=30)
+            SEC_DIAG["requests"] += 1
+            SEC_DIAG["status"][str(r.status_code)] = SEC_DIAG["status"].get(str(r.status_code), 0) + 1
             if r.status_code == 200:
+                SEC_DIAG["ok"] += 1
                 return r.json()
             if r.status_code == 404:
                 return None
             print(f"  sec HTTP {r.status_code}: {url}", file=sys.stderr)
         except Exception as e:
             print(f"  sec retry {attempt + 1}: {e}", file=sys.stderr)
+            if len(SEC_DIAG["errors"]) < 5:
+                SEC_DIAG["errors"].append(f"{type(e).__name__}: {e}"[:200])
         time.sleep(1 + attempt * 2)
     return None
 
@@ -281,6 +289,8 @@ def main() -> int:
                     per, pbr, cap = fundamentals(facts, months, raw)
                 except Exception as e:
                     print(f"  fundamentals failed {t}: {e}", file=sys.stderr)
+                    if len(SEC_DIAG["errors"]) < 5:
+                        SEC_DIAG["errors"].append(f"{t} {type(e).__name__}: {e}"[:200])
         stocks[t] = {
             "n": names.get(t.upper(), t).title() if t.upper() in names else t,
             "px": px,
@@ -293,6 +303,7 @@ def main() -> int:
     nf = sum(any(v is not None for v in x["per"]) for x in stocks.values())
     print(f"재무 데이터가 있는 종목: {nf}/{len(stocks)}")
     data = build(months, etf_m, stocks)
+    data["meta"]["sec_diag"] = {**SEC_DIAG, "tickers_in_map": len(cik), "with_fundamentals": nf}
     OUT.parent.mkdir(exist_ok=True)
     OUT.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")))
     print(f"wrote {OUT} ({OUT.stat().st_size / 1e6:.2f} MB), {months[0]}..{months[-1]}, {len(stocks)} stocks")
