@@ -15,6 +15,7 @@ import datetime as dt
 import json
 import math
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -329,7 +330,7 @@ def write_split(months: list[str], etf_px: dict[str, pd.Series], stocks: dict[st
     dump("meta.json", {
         "updated": dt.date.today().isoformat(), "meta": meta, "dates": months, "anames": anames or {},
         "assets": {k: [rnd(s.get(m), 4) for m in months] for k, s in etf_px.items()},
-        "stocks": {t: {"n": x["n"], "s": x["s"]} for t, x in stocks.items()},
+        "stocks": {t: {"n": x["n"], "s": x["s"], **({"u": x["u"]} if "u" in x else {})} for t, x in stocks.items()},
         "fields": list(FIELDS),
     })
     dump("px.json", {t: x["px"] for t, x in stocks.items()})
@@ -339,16 +340,57 @@ def write_split(months: list[str], etf_px: dict[str, pd.Series], stocks: dict[st
         print(f"  {p.name}: {p.stat().st_size / 1e6:.2f} MB")
 
 
+MIN_CAP_BN = 0.3  # S&P 500 밖 종목은 시가총액 3억 달러 이상만(초소형·유령주 제외)
+
+
+def us_listed() -> dict[str, tuple[int, str]]:
+    """SEC 거래소 상장 목록 → {티커: (CIK, 이름)}. NYSE·나스닥 보통주 추정(워런트·우선주·스팩 제외)."""
+    j = sec_get("https://www.sec.gov/files/company_tickers_exchange.json") or {}
+    f = {n: i for i, n in enumerate(j.get("fields", []))}
+    out, seen = {}, set()
+    for row in j.get("data", []):
+        cik, name, t, ex = row[f["cik"]], str(row[f["name"]]), str(row[f["ticker"]] or ""), str(row[f["exchange"]] or "")
+        if ex not in ("NYSE", "Nasdaq") or not re.fullmatch(r"[A-Z]{1,5}", t) or cik in seen:
+            continue
+        if re.search(r"acquisition|blank check|\bspac\b", name, re.I):
+            continue
+        seen.add(cik)
+        out[t] = (int(cik), name)
+    return out
+
+
+def bulk_facts():
+    """SEC companyfacts.zip(전 기업 재무 묶음)을 받아 ZipFile로 연다. 실패하면 None."""
+    import tempfile
+    import zipfile
+    import requests
+
+    path = Path(tempfile.gettempdir()) / "companyfacts.zip"
+    try:
+        with requests.get("https://www.sec.gov/Archives/edgar/daily-index/xbrl/companyfacts.zip",
+                          headers={"User-Agent": SEC_UA}, stream=True, timeout=600) as r:
+            SEC_DIAG["bulk_status"] = r.status_code
+            r.raise_for_status()
+            with open(path, "wb") as fh:
+                for chunk in r.iter_content(1 << 20):
+                    fh.write(chunk)
+        print(f"  companyfacts.zip {path.stat().st_size / 1e9:.2f} GB")
+        return zipfile.ZipFile(path)
+    except Exception as e:
+        SEC_DIAG["errors"].append(f"bulk {type(e).__name__}: {e}"[:200])
+        print(f"  SEC 묶음 다운로드 실패, 종목별로 받습니다: {e}", file=sys.stderr)
+        return None
+
+
 def main() -> int:
     today = dt.date.today()
-    uni = sp500_universe()
-    tickers = [u[0] for u in uni]
-    info = {u[0]: u for u in uni}
-    print(f"ETF {len(ETFS)}, stocks {len(tickers)}")
-
-    daily = download_prices(ETFS + tickers)
     cur = f"{today.year:04d}-{today.month:02d}"
+    sp = {u[0]: u for u in sp500_universe()}
+    listed = us_listed()
+    tickers = list(dict.fromkeys(list(sp) + list(listed)))
+    print(f"ETF {len(ETFS)}, S&P 500 {len(sp)}, 상장 후보 {len(tickers)}")
 
+    daily = download_prices(ETFS)
     etf_m = {}
     for k in ETFS:
         if k not in daily:
@@ -358,49 +400,62 @@ def main() -> int:
     last = min(s.index.max() for s in etf_m.values())
     months = [m for m in etf_m["SPY"].index if FIRST_MONTH <= m <= last and m < cur]
 
-    tick_map = sec_get("https://www.sec.gov/files/company_tickers.json") or {}
-    if not tick_map:
-        print("경고: SEC 티커 목록을 받지 못해 재무 데이터 없이 진행합니다", file=sys.stderr)
-    cik = {row["ticker"].upper(): int(row["cik_str"]) for row in tick_map.values()}
+    # 시세: 50개씩 받아 바로 월간 값으로 줄인다(메모리 절약)
+    px_m: dict[str, tuple] = {}
+    for i in range(0, len(tickers), 50):
+        chunk = download_prices(tickers[i:i + 50])
+        for t, d in chunk.items():
+            adj, raw = monthly_px(d)
+            px = [rnd(adj.get(m), 4) for m in months]
+            if sum(v is not None for v in px) >= 13:
+                px_m[t] = (px, raw, split_events(d), monthly_dy(d, months))
+        print(f"  시세 {min(i + 50, len(tickers))}/{len(tickers)} (유효 {len(px_m)})")
+
+    cik = {t: v[0] for t, v in listed.items()}
+    if any(t not in cik for t in sp):  # S&P 500 중 거래소 목록에 없는 종목(BRK-B 등)
+        tick_map = sec_get("https://www.sec.gov/files/company_tickers.json") or {}
+        for row in tick_map.values():
+            cik.setdefault(row["ticker"].upper().replace(".", "-"), int(row["cik_str"]))
+    zf = bulk_facts()
 
     stocks, missing = {}, {}
-    for t in tickers:
-        if t not in daily:
-            continue
-        adj, raw = monthly_px(daily[t])
-        px = [rnd(adj.get(m), 4) for m in months]
-        if sum(v is not None for v in px) < 13:
-            continue
+    for t, (px, raw, spl, dy) in px_m.items():
         fund = {k: [None] * len(months) for k in FIELDS}
-        c = cik.get(t.upper()) or cik.get(t.replace("-", ".").upper()) or cik.get(t.replace("-", "").upper())
-        if t in MULTI_CLASS:  # 가격이 크게 다른 주식 클래스가 섞여 시가총액을 정확히 못 구함
-            c = None
+        c = None if t in MULTI_CLASS else cik.get(t)
+        facts = None
         if c:
-            facts = sec_get(f"https://data.sec.gov/api/xbrl/companyfacts/CIK{c:010d}.json")
-            time.sleep(0.25)
-            if facts:
+            if zf is not None:
                 try:
-                    fund = {**fund, **fundamentals(facts, months, raw, splits=split_events(daily[t]))}
-                except Exception as e:
-                    print(f"  fundamentals failed {t}: {e}", file=sys.stderr)
-                    if len(SEC_DIAG["errors"]) < 5:
-                        SEC_DIAG["errors"].append(f"{t} {type(e).__name__}: {e}"[:200])
-                if not any(v is not None for v in fund["per"]):
-                    g = facts.get("facts", {}).get("us-gaap", {})
-                    missing[t] = sorted(k for k in g if "NetIncome" in k or "ProfitLoss" in k)[:8]
-        else:
-            missing[t] = ["no CIK" if t not in MULTI_CLASS else "multi-class"]
-        fund["dy"] = monthly_dy(daily[t], months)
-        stocks[t] = {"n": info[t][1], "s": info[t][2], "px": px, **{f: [rnd(v, nd) for v in fund[f]] for f, nd in FIELDS.items()}}
-        print(f"  {t}: {sum(v is not None for v in px)} months, PER {sum(v is not None for v in stocks[t]['per'])}")
+                    facts = json.loads(zf.read(f"CIK{c:010d}.json"))
+                except KeyError:
+                    facts = None
+            elif t in sp:  # 묶음 실패 시 S&P 500만 종목별로
+                facts = sec_get(f"https://data.sec.gov/api/xbrl/companyfacts/CIK{c:010d}.json")
+                time.sleep(0.25)
+        if facts:
+            try:
+                fund = {**fund, **fundamentals(facts, months, raw, splits=spl)}
+            except Exception as e:
+                if len(SEC_DIAG["errors"]) < 8:
+                    SEC_DIAG["errors"].append(f"{t} {type(e).__name__}: {e}"[:200])
+        fund["dy"] = dy
+        lastcap = next((v for v in reversed(fund["cap"]) if v is not None), None)
+        in_sp = t in sp
+        if not in_sp and (lastcap is None or lastcap < MIN_CAP_BN):
+            continue
+        if in_sp and not any(v is not None for v in fund["per"]):
+            missing[t] = ["no CIK"] if not c else ["no facts" if not facts else "no PER"]
+        name = sp[t][1] if in_sp else listed.get(t, (0, t))[1]
+        stocks[t] = {"n": name, "s": sp[t][2] if in_sp else "", "u": 1 if in_sp else 0, "px": px,
+                     **{f: [rnd(v, nd) for v in fund[f]] for f, nd in FIELDS.items()}}
 
     nf = sum(any(v is not None for v in x["per"]) for x in stocks.values())
-    print(f"재무 데이터가 있는 종목: {nf}/{len(stocks)}")
+    print(f"최종 {len(stocks)}종목 (S&P 500 {sum(x['u'] for x in stocks.values())}), 재무 있음 {nf}")
     meta = {"price_source": "Yahoo Finance", "fundamental_source": "SEC EDGAR",
-            "universe": "S&P 500 (current constituents)",
-            "sec_diag": {**SEC_DIAG, "tickers_in_map": len(cik), "with_fundamentals": nf,
-                         "ua_from_secret": bool(os.environ.get("SEC_USER_AGENT")), "no_per": dict(list(missing.items())[:40])}}
-    write_split(months, etf_m, stocks, meta)
+            "universe": f"NYSE·나스닥 보통주 중 S&P 500 + 시가총액 {MIN_CAP_BN * 1000:.0f}백만 달러 이상 (현재 기준)",
+            "sec_diag": {**SEC_DIAG, "with_fundamentals": nf, "bulk": zf is not None,
+                         "ua_from_secret": bool(os.environ.get("SEC_USER_AGENT")), "no_per_sp500": dict(list(missing.items())[:40])}}
+    write_split(months, etf_m, stocks, meta, out_dir=OUT_DIR)
     print(f"{months[0]}..{months[-1]}, {len(stocks)} stocks")
     return 0
 
