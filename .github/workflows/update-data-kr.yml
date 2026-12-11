@@ -2,7 +2,8 @@ name: Update data KR
 
 on:
   schedule:
-    - cron: "53 21 2 * *"   # 매월 3일 06:53 (한국시간)
+    - cron: "53 21 2 * *"   # 매월 3일 06:53 (한국시간) 정기 갱신
+    - cron: "13 22 * * *"   # 매일 07:13 — 첫 수집이 DART 하루 한도로 덜 끝났을 때만 이어 받기
   workflow_dispatch:
   push:
     branches: [main]
@@ -20,33 +21,44 @@ concurrency:
 jobs:
   update:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@v4
+      - name: Check if daily resume is needed
+        id: gate
+        run: |
+          if [ "${{ github.event.schedule }}" = "13 22 * * *" ]; then
+            missing=$(python3 -c "import json;print(json.load(open('data/kr/meta.json'))['meta']['diag'].get('shares_missing',0))" 2>/dev/null || echo 1)
+            if [ "$missing" = "0" ]; then echo "skip=true" >> "$GITHUB_OUTPUT"; echo "이어 받을 데이터 없음"; fi
+          fi
       - uses: actions/setup-python@v5
+        if: steps.gate.outputs.skip != 'true'
         with:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: scripts/requirements.txt
-      - run: pip install -r scripts/requirements.txt
+      - if: steps.gate.outputs.skip != 'true'
+        run: pip install -r scripts/requirements.txt
       - name: Test transforms
+        if: steps.gate.outputs.skip != 'true'
         run: |
           set -o pipefail
           mkdir -p data/logs
           python tests/test_kr.py 2>&1 | tee data/logs/kr.log
       - name: Fetch Korean data
+        if: steps.gate.outputs.skip != 'true'
         env:
           DART_API_KEY: ${{ secrets.DART_API_KEY }}
         run: |
           set -o pipefail
           python -u scripts/fetch_kr.py 2>&1 | tee -a data/logs/kr.log
       - name: Commit data (and log)
-        if: always()
+        if: always() && steps.gate.outputs.skip != 'true'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           echo "result: ${{ job.status }} at $(date -u +%FT%TZ)" >> data/logs/kr.log
-          for p in data/kr data/universe_kr.csv data/logs; do [ -e "$p" ] && git add "$p"; done
+          for p in data/kr data/universe_kr.csv data/cache data/logs; do [ -e "$p" ] && git add "$p"; done
           if git diff --cached --quiet; then echo "no changes"; exit 0; fi
           git commit -m "data: 한국 시세·재무 데이터 갱신 ($(date -u +%Y-%m-%d), ${{ job.status }})"
           for i in 1 2 3; do git pull --rebase -q && git push && break; sleep 5; done

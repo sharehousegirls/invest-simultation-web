@@ -17,6 +17,7 @@ import os
 import re
 import sys
 import time
+import json
 import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
@@ -29,6 +30,8 @@ import fetch_data as fd  # noqa: E402
 ROOT = Path(__file__).resolve().parent.parent
 OUT_DIR = ROOT / "data" / "kr"
 UNIVERSE = ROOT / "data" / "universe_kr.csv"  # code,name,market (자동 갱신, 실패 시 사용)
+CACHE = ROOT / "data" / "cache" / "kr_dart.json"  # 이미 받은 DART 값(연도별) — 다음 실행은 빠진 것만 받는다
+BUDGET = int(os.environ.get("DART_BUDGET", "18000"))  # 한 번 실행에 쓸 DART 호출 수(하루 한도 2만)
 DART = "https://opendart.fss.or.kr/api/"
 FIRST_FUND_YEAR = 2015
 UA_BROWSER = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36"}
@@ -61,7 +64,7 @@ def dart(path: str, **params):
                 if st == "020":  # 요청 제한
                     time.sleep(30 * (attempt + 1))
                     continue
-                return j if st == "000" else None
+                return j  # 000 정상, 013 데이터 없음 등 — 호출한 쪽이 status로 판단
             return r.content
         except Exception as e:
             if len(DIAG["errors"]) < 5:
@@ -84,24 +87,24 @@ def naver_top(sosok: int, n: int = 100) -> list[tuple[str, str]]:
     import requests
 
     out: list[tuple[str, str]] = []
-    for page in range(1, 8):
+    for page in range(1, 60):
         html = requests.get("https://finance.naver.com/sise/sise_market_sum.naver",
                             params={"sosok": sosok, "page": page}, headers=UA_BROWSER, timeout=30).content.decode("euc-kr", "ignore")
         for code, name in re.findall(r'href="/item/main\.naver\?code=(\d{6})"[^>]*class="tltle"[^>]*>([^<]+)<', html):
             if code.endswith("0") and "스팩" not in name and code not in [c for c, _ in out]:
                 out.append((code, name.strip()))
-        if len(out) >= n:
+        if len(out) >= n or "code=" not in html:
             break
         time.sleep(0.5)
     return out[:n]
 
 
-def naver_api_top(market: str, n: int = 100) -> list[tuple[str, str]]:
-    """네이버 모바일 증권 JSON (시가총액 순). market: KOSPI | KOSDAQ"""
+def naver_api_top(market: str, n: int | None = None) -> list[tuple[str, str]]:
+    """네이버 모바일 증권 JSON (시가총액 순). market: KOSPI | KOSDAQ. n=None이면 전 종목."""
     import requests
 
     out: list[tuple[str, str]] = []
-    for page in range(1, 4):
+    for page in range(1, 41):
         r = requests.get(f"https://m.stock.naver.com/api/stocks/marketValue/{market}",
                          params={"page": page, "pageSize": 100}, headers=UA_BROWSER, timeout=30)
         DIAG.setdefault("naver_api", []).append(f"{market} p{page} HTTP {r.status_code}")
@@ -112,10 +115,10 @@ def naver_api_top(market: str, n: int = 100) -> list[tuple[str, str]]:
             kind = str(it.get("stockEndType", "stock")).lower()
             if len(code) == 6 and code.endswith("0") and kind == "stock" and "스팩" not in name and code not in [c for c, _ in out]:
                 out.append((code, name))
-        if len(out) >= n or not items:
+        if (n and len(out) >= n) or not items:
             break
         time.sleep(0.5)
-    return out[:n]
+    return out[:n] if n else out
 
 
 def kr_universe() -> list[tuple[str, str, str]]:
@@ -124,7 +127,7 @@ def kr_universe() -> list[tuple[str, str, str]]:
         try:
             rows = fn()
             print(f"  {label}: {len(rows)}개")
-            if len(rows) >= 150:
+            if len(rows) >= 1500:
                 UNIVERSE.write_text("code,name,market\n" + "\n".join(f"{c},{n.replace(',', ' ')},{m}" for c, n, m in rows) + "\n")
                 return rows
         except Exception as e:
@@ -207,33 +210,66 @@ def main() -> int:
     anames = {k: n for k, (_, n) in ASSETS.items() if k in asset_px}
     anames["CASH"] = "현금 (수익 0%)"
 
-    # DART: 고유번호, 연도별 주요계정(100개씩), 주식수
+    # DART: 고유번호, 연도별 주요계정(100개씩), 주식수 — 캐시에 없는 것만 받는다
     cmap = corp_codes()
     DIAG["corp_codes"] = len(cmap)
     codes = {c: cmap[c] for c, _, _ in uni if c in cmap}
-    ni = {c: [] for c in codes}; eq = {c: [] for c in codes}; li = {c: [] for c in codes}; sh = {c: [] for c in codes}
+    cache = json.loads(CACHE.read_text()) if CACHE.exists() else {}
+    fund = cache.setdefault("fund", {})      # corp → year → {ni, eq, li}  (빈 dict = 조회했지만 없음)
+    shares = cache.setdefault("shares", {})  # corp → year → 주식수 또는 None
     years = list(range(FIRST_FUND_YEAR, today.year))
-    inv = {v: k for k, v in codes.items()}
-    cc = list(codes.values())
+
+    def settled(y: int) -> bool:
+        """그 연도 사업보고서 제출 기한(다음 해 3월 말)이 충분히 지났으면 '없음'도 확정으로 저장"""
+        return today >= dt.date(y + 1, 5, 1)
+
     for y in years:
-        for i in range(0, len(cc), 100):
-            j = dart("fnlttMultiAcnt.json", corp_code=",".join(cc[i:i + 100]), bsns_year=y, reprt_code="11011")
+        todo = [cp for cp in codes.values() if str(y) not in fund.get(cp, {})]
+        for i in range(0, len(todo), 100):
+            chunk = todo[i:i + 100]
+            j = dart("fnlttMultiAcnt.json", corp_code=",".join(chunk), bsns_year=y, reprt_code="11011")
             time.sleep(0.2)
-            for corp, d in parse_multi((j or {}).get("list", [])).items():
-                c = inv.get(corp)
-                if not c:
-                    continue
-                end = f"{y}-12-31"
-                if "ni" in d: ni[c].append((avail(y), end, d["ni"]))
-                if "eq" in d: eq[c].append((avail(y), end, d["eq"]))
-                if "li" in d: li[c].append((avail(y), end, d["li"]))
-        for c, corp in codes.items():
-            j = dart("stockTotqySttus.json", corp_code=corp, bsns_year=y, reprt_code="11011")
+            if j is None or j.get("status") not in ("000", "013"):
+                continue  # 통신 오류·한도 등: 저장하지 않고 다음 실행에서 다시
+            got = parse_multi(j.get("list", []))
+            for cp in chunk:
+                if cp in got or settled(y):
+                    fund.setdefault(cp, {})[str(y)] = got.get(cp, {})
+    budget_hit = False
+    for y in reversed(years):  # 최근 연도부터
+        for c, cp in codes.items():
+            if str(y) in shares.get(cp, {}):
+                continue
+            if DIAG["dart_calls"] >= BUDGET:
+                budget_hit = True
+                break
+            j = dart("stockTotqySttus.json", corp_code=cp, bsns_year=y, reprt_code="11011")
             time.sleep(0.1)
-            v = common_shares((j or {}).get("list", []))
-            if v == v:
-                sh[c].append((avail(y), f"{y}-12-31", v))
-        print(f"  {y}년 재무 완료 (DART 호출 누적 {DIAG['dart_calls']})")
+            if j is None or j.get("status") not in ("000", "013"):
+                continue
+            v = common_shares(j.get("list", []))
+            if v == v or settled(y):
+                shares.setdefault(cp, {})[str(y)] = v if v == v else None
+        print(f"  {y}년 주식수 확인 (DART 호출 누적 {DIAG['dart_calls']})")
+        if budget_hit:
+            print(f"  DART 호출 한도({BUDGET})에 도달 — 나머지는 다음 실행에서 이어서 받습니다")
+            break
+    CACHE.parent.mkdir(parents=True, exist_ok=True)
+    CACHE.write_text(json.dumps(cache, separators=(",", ":")))
+    missing = sum(1 for cp in codes.values() for y in years if str(y) not in shares.get(cp, {}))
+    DIAG["shares_missing"] = missing
+    DIAG["budget_hit"] = budget_hit
+
+    ni = {c: [] for c in codes}; eq = {c: [] for c in codes}; li = {c: [] for c in codes}; sh = {c: [] for c in codes}
+    for c, cp in codes.items():
+        for y in years:
+            d, end = fund.get(cp, {}).get(str(y), {}), f"{y}-12-31"
+            if "ni" in d: ni[c].append((avail(y), end, d["ni"]))
+            if "eq" in d: eq[c].append((avail(y), end, d["eq"]))
+            if "li" in d: li[c].append((avail(y), end, d["li"]))
+            v = shares.get(cp, {}).get(str(y))
+            if v:
+                sh[c].append((avail(y), end, v))
 
     stocks = {}
     for c, name, mkt in uni:
@@ -254,7 +290,7 @@ def main() -> int:
     nf = sum(any(v is not None for v in x["per"]) for x in stocks.values())
     print(f"재무 데이터가 있는 종목: {nf}/{len(stocks)}")
     meta = {"price_source": "Yahoo Finance", "fundamental_source": "OpenDART",
-            "universe": "코스피·코스닥 시가총액 상위 각 100 (현재 기준)", "currency": "KRW",
+            "universe": "코스피·코스닥 전 종목 (현재 상장, 보통주)", "currency": "KRW",
             "diag": {**DIAG, "with_fundamentals": nf, "stocks": len(stocks)}}
     fd.write_split(months, asset_px, stocks, meta, out_dir=OUT_DIR, anames=anames)
     return 0

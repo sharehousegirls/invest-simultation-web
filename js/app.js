@@ -61,7 +61,8 @@ function renderCtl() {
     <p class="desc">${s.desc}${cat === 'factor' ? ` <span class="small">대상: ${D.source === 'real' ? `${D.UNIV} ${D.SK.length}개` : '가상 종목 40개'}${D.source === 'real' && (s.needs || []).length ? ` · 재무 지표는 ${D.FUND_FROM}부터 있어 그 이전 기간은 현금으로 계산됩니다` : ''}</span>` : ''}</p>
     <p class="desc warn" id="fundwarn"${noFund ? '' : ' hidden'}>이 전략에 필요한 재무 데이터가 아직 없어 결과가 현금으로 표시됩니다.</p>`;
   const v = vals[s.id] || {};
-  $('params').innerHTML = s.ps.map(p0 => {
+  const univ = cat === 'factor' && D.market === 'kr' ? `<label class="f">대상 시장<select data-univ="1">${[['all', '코스피+코스닥 전체'], ['KOSPI', '코스피만'], ['KOSDAQ', '코스닥만']].map(o => `<option value="${o[0]}"${(vals.__univ || 'all') === o[0] ? ' selected' : ''}>${o[1]}</option>`).join('')}</select></label>` : '';
+  $('params').innerHTML = univ + s.ps.map(p0 => {
     const p = { ...p0, l: p0.l.replace('십억달러', D.CAPU).replace('(달러)', `(${D.CUR})`) };
     const val = v[p.k] ?? p.v;
     if (p.type === 'asset') return `<label class="f">${p.l}<select data-p="${p.k}">${assetOpts(D.P[val] ? val : D.DEF)}</select></label>`;
@@ -94,7 +95,12 @@ function build(over = {}) {
     else p[q.k] = Math.min(q.max ?? 1e9, Math.max(q.min ?? -1e9, +v || q.v));
   });
   if (p.f != null && p.s != null && p.f >= p.s) p.s = p.f + 1;
-  return { name: s.name + (p.a ? ' · ' + p.a : ''), reb: +(p.reb || 1), needs: s.needs || [], wf: () => s.fn(p) };
+  // 한국 팩터: 대상 시장 제한(코스피/코스닥). 전략마다 자기 범위를 기억해 고정 비교에도 그대로 쓰인다.
+  const u = cat === 'factor' && D.market === 'kr' ? (vals.__univ || 'all') : 'all';
+  const allow = u === 'all' ? null : new Set(D.SK.filter(k => D.SECTOR[k] === u));
+  const tag = u === 'all' ? '' : ` · ${u === 'KOSPI' ? '코스피' : '코스닥'}`;
+  return { name: s.name + (p.a ? ' · ' + p.a : '') + tag, reb: +(p.reb || 1), needs: s.needs || [],
+    wf: () => { const f = s.fn(p); return t => { D.ALLOW = allow; const w = f(t); D.ALLOW = null; return w; }; } };
 }
 
 let seq = 0;
@@ -218,6 +224,7 @@ function bind() {
     const t = e.target;
     if (t.id === 'sel') { cur[cat] = t.value; renderCtl(); compute(); return; }
     if (t.dataset.p) { const id = strat().id; (vals[id] = vals[id] || {})[t.dataset.p] = t.value; }
+    if (t.dataset.univ) vals.__univ = t.value;
     if (t.dataset.cu) custom[t.dataset.cu] = t.value;
     if (t.dataset.ci != null) custom.c[+t.dataset.ci].on = t.checked;
     if (t.dataset.cn != null) custom.c[+t.dataset.cn][t.dataset.f] = t.value;

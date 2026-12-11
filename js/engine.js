@@ -26,14 +26,14 @@ export const best = (ks, f, t) => ks.reduce((a, k) => (f(k, t) > f(a, t) ? k : a
 
 // 점수 상위 n개 동일 비중
 export const topN = (f, t, n) => {
-  const a = D.SK.map(k => [k, f(k, t)]).filter(x => isFinite(x[1]) && D.P[x[0]][t] > 0)
+  const a = D.SK.filter(k => !D.ALLOW || D.ALLOW.has(k)).map(k => [k, f(k, t)]).filter(x => isFinite(x[1]) && D.P[x[0]][t] > 0)
     .sort((p, q) => q[1] - p[1]).slice(0, n);
   const w = {}; a.forEach(x => (w[x[0]] = 1 / a.length));
   return w;
 };
 // 점수 순위(0이 최고). 점수가 없는 종목은 제외
 export const rankOf = (f, t) => {
-  const a = D.SK.map(k => [k, f(k, t)]).filter(x => isFinite(x[1])).sort((p, q) => q[1] - p[1]);
+  const a = D.SK.filter(k => !D.ALLOW || D.ALLOW.has(k)).map(k => [k, f(k, t)]).filter(x => isFinite(x[1])).sort((p, q) => q[1] - p[1]);
   const r = {}; a.forEach((x, i) => (r[x[0]] = i));
   return r;
 };
