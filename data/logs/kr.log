@@ -1,0 +1,28 @@
+ok test_parse_multi_prefers_consolidated
+ok test_common_shares
+ok test_naver_regex
+ok test_metrics_with_dart_series
+  naver_api: 200개
+한국 종목 200개
+  2015년 재무 완료 (DART 호출 누적 203)
+  2016년 재무 완료 (DART 호출 누적 405)
+  2017년 재무 완료 (DART 호출 누적 607)
+  2018년 재무 완료 (DART 호출 누적 809)
+  2019년 재무 완료 (DART 호출 누적 1011)
+  2020년 재무 완료 (DART 호출 누적 1213)
+  2021년 재무 완료 (DART 호출 누적 1415)
+  2022년 재무 완료 (DART 호출 누적 1617)
+  2023년 재무 완료 (DART 호출 누적 1819)
+  2024년 재무 완료 (DART 호출 누적 2021)
+  2025년 재무 완료 (DART 호출 누적 2223)
+재무 데이터가 있는 종목: 187/197
+  bps.json: 0.29 MB
+  cap.json: 0.27 MB
+  debt.json: 0.22 MB
+  eps.json: 0.27 MB
+  meta.json: 0.03 MB
+  pbr.json: 0.23 MB
+  per.json: 0.21 MB
+  px.json: 0.33 MB
+  roe.json: 0.21 MB
+result: success at 2026-12-11T09:55:55Z
