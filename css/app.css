@@ -147,3 +147,5 @@ h2{font-size:clamp(22px,2.6vw,30px);line-height:1.15;margin-bottom:14px}
 .fsave{display:inline-flex;gap:4px}.fsave input{min-height:40px;padding:0 10px;border:1px solid var(--line);border-radius:3px;background:var(--bg);width:10em}
 .fsave .btn{min-height:40px}.fsave .btn[disabled]{opacity:.45;cursor:default}
 .linkbtn{border:0;background:none;text-decoration:underline;cursor:pointer;font-size:14px;color:var(--mute);min-height:40px}
+.rule{margin:8px 0 0;padding:10px 12px 10px 30px;background:var(--bg);border:1px dashed var(--line);font-size:14px}.rule li{margin:2px 0}
+.rule::before{content:"고르는 방법";display:block;margin-left:-18px;font-weight:700;font-size:13px;color:var(--mute)}
