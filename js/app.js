@@ -293,10 +293,11 @@ function robust(me, s, e, fee, bm, eq, beq) {
   const cg = x => stats(x, 0).cagr, base = cg(eq);
   const tag = ok => ok === true ? '<span class="ok">통과</span>' : ok === false ? '<span class="bad">주의</span>' : '–';
   const out = [];
-  const row = (name, mine, cmp, ok, tip = '') => out.push(`<tr${tip ? ` title="${esc(tip)}"` : ''}><td>${name}</td><td class="num">${mine}</td><td class="num">${cmp}</td><td>${tag(ok)}</td></tr>`);
+  const bn = bm;
+  const row = (name, how, res, ok) => out.push(`<tr><td><b>${name}</b></td><td>${how}</td><td class="num">${res}</td><td>${tag(ok)}</td></tr>`);
   // 1) 비용 2배 + 슬리피지 0.1%
   const c2 = cg(run(me.wf(), s, e, me.reb, typeof fee === 'number' ? fee * 2 + .001 : { ...fee, per: fee.per * 2, slip: .001 }).eq);
-  row('비용 2배 + 체결손실 0.1%', pct(c2), `원래 ${pct(base)}`, c2 > 0 && base - c2 <= .015, '매매 비용을 2배로 올리고 체결 손실 0.1%를 더한 연평균 수익률');
+  row('비용 스트레스 테스트', '매매 비용 2배 + 체결 손실 0.1% 추가', `연 ${pct(c2)}<br><small>원래 ${pct(base)}</small>`, c2 > 0 && base - c2 <= .015);
   // 2) 파라미터 민감도
   const st = cat === 'custom' ? null : strat();
   const np = st ? st.ps.filter(q => !q.type && (!q.opt || !Number.isNaN(parseFloat((vals[st.id] || {})[q.k] ?? q.v)))).slice(0, 3) : [];
@@ -304,7 +305,7 @@ function robust(me, s, e, fee, bm, eq, beq) {
     const n0 = +multiCfg().n, rs = [];
     for (const n of [Math.max(3, Math.round(n0 / 2)), Math.round(n0 * 1.5), n0 * 2]) { if (n === n0) continue; const b = build({ n }); rs.push(cg(run(b.wf(), s, e, b.reb, fee).eq)); }
     const lo = Math.min(...rs), hi = Math.max(...rs);
-    row(`종목 수 ${Math.max(3, Math.round(n0 / 2))}~${n0 * 2}개`, `${pct(lo)} ~ ${pct(hi)}`, `원래 ${pct(base)}`, lo > 0 && lo > base * .5, '보유 종목 수를 바꿔 다시 돌린 연평균 수익률 범위');
+    row('종목 수 민감도 테스트', `보유 종목 수를 ${Math.max(3, Math.round(n0 / 2))}~${n0 * 2}개로 바꿔 다시 실행`, `연 ${pct(lo)} ~ ${pct(hi)}<br><small>원래 ${pct(base)}</small>`, lo > 0 && lo > base * .5);
   }
   if (np.length) {
     const rs = [];
@@ -314,24 +315,24 @@ function robust(me, s, e, fee, bm, eq, beq) {
       const b = build({ [q.k]: v }); rs.push(cg(run(b.wf(), s, e, b.reb, fee).eq));
     }
     const lo = Math.min(...rs), hi = Math.max(...rs);
-    row(`조건값 ±50% (${np.map(q => q.l).join(', ')})`, `${pct(lo)} ~ ${pct(hi)}`, `원래 ${pct(base)}`, lo > 0 && lo > base * .5, `${rs.length}번 다시 돌린 연평균 수익률 범위. 최저값이 원래의 절반 아래면 주의`);
+    row('파라미터 민감도 테스트', `${np.map(q => `‘${q.l}’`).join(', ')} 값을 50%·75%·125%·150%로 바꿔 ${rs.length}번 다시 실행 (최저값이 원래의 절반 아래면 주의)`, `연 ${pct(lo)} ~ ${pct(hi)}<br><small>원래 ${pct(base)}</small>`, lo > 0 && lo > base * .5);
   }
   // 3) 기간 분할
   const mid = Math.floor((s + e) / 2), a1 = cg(run(me.wf(), s, mid, me.reb, fee).eq), a2 = cg(run(me.wf(), mid, e, me.reb, fee).eq);
   const b1 = cg(run(() => ({ [bm]: 1 }), s, mid, 1, 0).eq), b2 = cg(run(() => ({ [bm]: 1 }), mid, e, 1, 0).eq);
   const [y1] = D.dates[mid], [y0] = D.dates[s], [y2] = D.dates[e];
-  row(`전반 ${y0}~${y1}`, pct(a1), `기준 ${pct(b1)}`, a1 >= b1);
-  row(`후반 ${y1}~${y2}`, pct(a2), `기준 ${pct(b2)}`, a2 >= b2);
+  row('기간 분할 테스트 (전반)', `기간을 반으로 나눠 ${y0}~${y1}년만 실행, 비교 기준 ${bn}와 비교`, `연 ${pct(a1)}<br><small>${bn} ${pct(b1)}</small>`, a1 >= b1);
+  row('기간 분할 테스트 (후반)', `${y1}~${y2}년만 실행, 비교 기준 ${bn}와 비교`, `연 ${pct(a2)}<br><small>${bn} ${pct(b2)}</small>`, a2 >= b2);
   // 4) 연도별 일관성
   const yr = (q) => { const m = {}; for (let i = 1; i < q.length; i++) { const y = D.dates[s + i][0]; m[y] = (m[y] || 1) * q[i] / q[i - 1]; } return m; };
   const ys = yr(eq), yb = yr(beq), ks = Object.keys(ys), win = ks.filter(y => ys[y] >= yb[y]).length, pos = ks.filter(y => ys[y] >= 1).length;
-  row('기준보다 나은 해', `${win}/${ks.length}년`, `수익 난 해 ${pos}/${ks.length}년`, win / ks.length >= .5);
+  row('연도별 일관성 테스트', `해마다 수익률을 비교 기준 ${bn}와 비교 (절반 이상 이기면 통과)`, `${bn}보다 나은 해 ${win}/${ks.length}년<br><small>수익 난 해 ${pos}/${ks.length}년</small>`, win / ks.length >= .5);
   // 5) 데이터 한계 (한 줄)
   const notes = [];
   if (D.source !== 'real') notes.push('가상 샘플 데이터');
   if (D.source === 'real' && cat === 'factor') notes.push('생존 편향(현재 상장 종목만)');
   if (D.source === 'real' && (me.needs || []).length) notes.push(`재무 지표 ${D.FUND_FROM}부터`);
-  $('robust').innerHTML = `<table class="rbt"><thead><tr><th>점검</th><th>연 수익률</th><th>비교</th><th>판정</th></tr></thead><tbody>${out.join('')}</tbody></table>${notes.length ? `<p class="small">데이터 한계: ${notes.join(' · ')}</p>` : ''}`;
+  $('robust').innerHTML = `<table class="rbt"><thead><tr><th>테스트</th><th>방법</th><th>결과</th><th>판정</th></tr></thead><tbody>${out.join('')}</tbody></table>${notes.length ? `<p class="small">데이터 한계: ${notes.join(' · ')}</p>` : ''}`;
 }
 
 // 종목 필터 바: 점수판과 점수 조합 전략에 함께 적용, 내 필터 저장
