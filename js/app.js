@@ -1,7 +1,7 @@
 import { D, loadData, ensureFields } from './data.js';
 import { run, stats } from './engine.js';
 import { STRATEGIES as ST, customStrategy } from './strategies.js';
-import { FACTORS, SCORE_FIELDS, factorScores, rankAt, composite, peg, graham, trend } from './scores.js';
+import { FACTORS, SCORE_FIELDS, factorScores, rankAt, composite, peg, graham, trend, pegy, acqMult, high52, grahamDef, buffett } from './scores.js';
 
 // 점수 조합 전략 설정(기본값)
 const MULTI0 = { w: { value: 1, growth: 1, quality: 1, safety: 1, momentum: 1, dividend: 0 }, min: {}, bySector: false, capPct: '', n: 10, wt: 'eq', reb: 1 };
@@ -116,7 +116,7 @@ function multiPanel() {
     <label class="f">리밸런싱<select data-mo="reb">${opt([[1, '매월'], [3, '분기'], [6, '반기'], [12, '매년']], c.reb)}</select></label></div>`;
 }
 // 전략에 필요한 재무 항목이 실제로 들어 있는지(종목 하나라도 값이 있으면 있음)
-const FK = { per: 'PER', pbr: 'PBR', cap: 'CAP', roe: 'ROE', bps: 'BPS', eps: 'EPS', debt: 'DEBT', dy: 'DY', psr: 'PSR', ey: 'EY', roc: 'ROC', gpa: 'GPA', fs: 'FS', z: 'Z', bby: 'BBY' };
+const FK = { per: 'PER', pbr: 'PBR', cap: 'CAP', roe: 'ROE', bps: 'BPS', eps: 'EPS', debt: 'DEBT', dy: 'DY', psr: 'PSR', ey: 'EY', roc: 'ROC', gpa: 'GPA', fs: 'FS', z: 'Z', bby: 'BBY', ncav: 'NCAV', acc: 'ACC', roe5: 'ROE5', pos5: 'POS5', cr: 'CR', pcr: 'PCR', dgy: 'DGY' };
 const hasFund = () => {
   const s = strat(), need = (s.custom ? ['per'] : s.needs || []).filter(f => FK[f]);
   return need.every(f => D.SK.some(k => (D[FK[f]][k] || []).some(v => isFinite(v))));
@@ -300,7 +300,20 @@ function robust(me, s, e, fee, bm, eq, beq) {
 }
 
 // 종목 점수판: 마지막 달 기준 점수 표
-let boardSort = 'c', boardMore = 50;
+let boardSort = 'c', boardMore = 50, boardCols = 'core';
+const fx = (x, d) => (Number.isFinite(x) ? x.toFixed(d) : '–');
+const rv = (f, d) => (k, e) => fx(D[f][k]?.[e], d);
+const COLS = {
+  core: { l: '핵심', c: [['PER', rv('PER', 1)], ['PBR', rv('PBR', 2)], ['ROE', rv('ROE', 1)], ['배당', rv('DY', 1)], ['시총', rv('CAP', 0)]] },
+  value: { l: '가치 지표', c: [['PEG', (k, e) => fx(peg(k, e), 2), '피터 린치'], ['PEGY', (k, e) => fx(pegy(k, e), 2), '피터 린치'], ['PSR', rv('PSR', 2), '켄 피셔'], ['그레이엄', (k, e) => fx(graham(k, e), 2), '벤저민 그레이엄'],
+    ['넷넷', rv('NCAV', 2), '벤저민 그레이엄: 0.67 이하면 청산가치보다 쌈'], ['이익수익률', rv('EY', 1), '조엘 그린블랫(%)'], ['인수자배수', (k, e) => fx(acqMult(k, e), 1), '토비아스 칼라일'], ['PCR', rv('PCR', 1)]] },
+  quality: { l: '품질·안정 지표', c: [['F', rv('FS', 0), '조셉 피오트로스키(0~9)'], ['Z', rv('Z', 1), '에드워드 알트만'], ['자본수익률', rv('ROC', 1), '조엘 그린블랫(%)'], ['GP/A', rv('GPA', 1), '로버트 노비마크스(%)'],
+    ['ROE15↑', (k, e) => { const x = D.ROE5[k]?.[e]; return Number.isFinite(x) ? x + '/5' : '–'; }, '버핏식: 최근 5년 중 ROE 15% 이상인 해'], ['발생액', rv('ACC', 1), '리처드 슬론(%): 낮을수록 좋음'], ['유동비율', rv('CR', 2)],
+    ['그레이엄', (k, e) => { const x = grahamDef(k, e); return Number.isFinite(x) ? x + '/7' : '–'; }, '방어적 투자자 7조건'], ['버핏', (k, e) => { const x = buffett(k, e); return Number.isFinite(x) ? x + '/4' : '–'; }, '버핏식 체크리스트']] },
+  trend: { l: '추세·배당 지표', c: [['RS', (k, e, sc) => (Number.isFinite(sc.rs) ? sc.rs : '–'), '윌리엄 오닐(1~99)'], ['추세', (k, e) => { const x = trend(k, e); return Number.isFinite(x) ? x + '/6' : '–'; }, '마크 미너비니'],
+    ['52주 고점', (k, e) => { const x = high52(k, e); return Number.isFinite(x) ? Math.round(x * 100) + '%' : '–'; }, '조지·황'], ['배당', rv('DY', 1)], ['배당증가', (k, e) => { const x = D.DGY[k]?.[e]; return Number.isFinite(x) ? x + '년' : '–'; }, '연속 증가 연수'],
+    ['자사주', rv('BBY', 1), '자사주 매입 수익률(%)']] },
+};
 async function board(me, e, my) {
   const box = $('board');
   if (!D.SK.length) { box.innerHTML = '<p class="small">종목 데이터가 없어요.</p>'; return; }
@@ -319,8 +332,10 @@ async function board(me, e, my) {
   const th = (k, l) => `<th><button type="button" data-bs="${k}" aria-pressed="${boardSort === k}">${l}</button></th>`;
   $('boardh').textContent = `종목 점수판 · ${y}년 ${m}월말`;
   $('boardnote').textContent = `${me.cfg ? '지금 설정한 가중치·최소 점수·시총 범위' : '모든 점수를 같은 비중으로 본 종합점수'} 기준으로 ${total}개 중 ${rows.length}개가 통과했어요. ${me.cfg ? '' : '‘점수 조합(멀티팩터)’ 전략에서 기준을 바꿀 수 있어요. '}점수 머리글을 누르면 정렬돼요.`;
-  box.innerHTML = `<table class="board stack"><thead><tr><th>종목</th>${th('c', '종합')}${FACTORS.map(f => th(f.k, f.l)).join('')}<th>PER</th><th>PBR</th><th>ROE</th><th title="피터 린치">PEG</th><th title="켄 피셔">PSR</th><th title="벤저민 그레이엄">그레이엄</th><th title="조셉 피오트로스키">F</th><th title="에드워드 알트만">Z</th><th title="윌리엄 오닐">RS</th><th title="마크 미너비니">추세</th><th>배당</th></tr></thead><tbody>${rows.slice(0, boardMore).map(([k, c, sc]) =>
-    `<tr${held.has(k) ? ' class="held"' : ''}><td><b>${esc(k)}</b> ${esc(D.NAME[k] || '')}${held.has(k) ? ' <span class="badge real">보유</span>' : ''}</td>${cell(c)}${FACTORS.map(f => cell(sc[f.k])).join('')}<td class="num">${raw(D.PER, k, 1)}</td><td class="num">${raw(D.PBR, k, 2)}</td><td class="num">${raw(D.ROE, k, 1)}</td><td class="num">${f2(peg(k, e), 2)}</td><td class="num">${raw(D.PSR, k, 2)}</td><td class="num">${f2(graham(k, e), 2)}</td><td class="num">${raw(D.FS, k, 0)}</td><td class="num">${raw(D.Z, k, 1)}</td><td class="num">${Number.isFinite(sc.rs) ? sc.rs : '–'}</td><td class="num">${f2(trend(k, e), 0)}${Number.isFinite(trend(k, e)) ? '/6' : ''}</td><td class="num">${raw(D.DY, k, 1)}</td></tr>`).join('')}</tbody></table>
+  const cols = COLS[boardCols].c;
+  box.innerHTML = `<div class="seg colsel" role="group" aria-label="보이는 지표">${Object.entries(COLS).map(([k, c]) => `<button type="button" data-bc="${k}" aria-pressed="${boardCols === k}">${c.l}</button>`).join('')}</div>
+    <table class="board stack"><thead><tr><th>종목</th>${th('c', '종합')}${FACTORS.map(f => th(f.k, f.l)).join('')}${cols.map(([l, , tip]) => `<th${tip ? ` title="${tip}"` : ''}>${l}</th>`).join('')}</tr></thead><tbody>${rows.slice(0, boardMore).map(([k, c, sc]) =>
+    `<tr${held.has(k) ? ' class="held"' : ''}><td><b>${esc(k)}</b> ${esc(D.NAME[k] || '')}${held.has(k) ? ' <span class="badge real">보유</span>' : ''}</td>${cell(c)}${FACTORS.map(f => cell(sc[f.k])).join('')}${cols.map(([, fn]) => `<td class="num">${fn(k, e, sc)}</td>`).join('')}</tr>`).join('')}</tbody></table>
     ${rows.length > boardMore ? `<button type="button" class="btn" id="boardmore">${Math.min(50, rows.length - boardMore)}개 더 보기</button>` : ''}`;
 }
 
@@ -366,6 +381,7 @@ function bind() {
   });
   $('board').onclick = e => {
     const b = e.target.closest('[data-bs]'); if (b) { boardSort = b.dataset.bs; boardMore = 50; compute(); return; }
+    const c = e.target.closest('[data-bc]'); if (c) { boardCols = c.dataset.bc; compute(); return; }
     if (e.target.id === 'boardmore') { boardMore += 50; compute(); }
   };
   $('pin').onclick = () => { if (pins.length >= 3) pins.shift(); pins.push(build()); compute(); };

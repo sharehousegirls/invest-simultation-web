@@ -296,6 +296,7 @@ def main() -> int:
         else:
             f = {k: [None] * len(months) for k in fd.FIELDS}
         f["dy"] = fd.monthly_dy(daily[t], months)
+        f["dgy"] = fd.monthly_dgy(daily[t], months)
         stocks[c] = {"n": name, "s": mkt, "px": px, **{k: [fd.rnd(v, nd) for v in f[k]] for k, nd in fd.FIELDS.items()}}
 
     nf = sum(any(v is not None for v in x["per"]) for x in stocks.values())

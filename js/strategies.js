@@ -2,7 +2,7 @@
 // 새 전략을 추가하려면 해당 분류 배열에 객체 하나를 넣으면 된다.
 import { D } from './data.js';
 import { sma, mom, rsi, vol, score13612, best, topN, rankOf } from './engine.js';
-import { rankAt, SCORE_FIELDS, peg, graham, trend, factorScores } from './scores.js';
+import { rankAt, SCORE_FIELDS, peg, graham, trend, factorScores, grahamDef, buffett, high52, capTop } from './scores.js';
 
 const pA = { k: 'a', l: '대상 자산', type: 'asset', v: 'SPY' };
 const pReb = v => ({ k: 'reb', l: '리밸런싱 주기', type: 'sel', v, opts: [[1, '매월'], [3, '분기'], [6, '반기'], [12, '매년']] });
@@ -19,6 +19,10 @@ export const STRATEGIES = {
     { id: 'pp', name: '영구 포트폴리오', desc: '주식·장기채·금·현금을 25%씩 똑같이 나눠 담습니다.', ps: [pReb(12)], fn: () => () => ({ SPY: .25, TLT: .25, GLD: .25, SHY: .25 }) },
     { id: 'gem', name: '듀얼 모멘텀(GEM)', desc: '미국 주식 12개월 수익률이 현금보다 높으면 미국·선진국 주식 중 더 강한 쪽에, 아니면 중기채에 전액 투자합니다.', ps: [],
       fn: () => t => (mom('SPY', t, 12) > mom('SHY', t, 12) ? { [mom('SPY', t, 12) >= mom('EFA', t, 12) ? 'SPY' : 'EFA']: 1 } : { IEF: 1 }) },
+    { id: 'gtaa', name: 'GTAA 5(메브 페이버)', desc: '미국 주식·선진국 주식·중기채·원자재·리츠에 20%씩 나누되, 각 자산이 10개월 이동평균 아래로 내려가면 그 몫은 단기채(현금)로 옮깁니다. 파버의 대표 추세 추종 자산배분이에요.', ps: [],
+      fn: () => t => { const w = {}; for (const a of ['SPY', 'EFA', 'IEF', 'DBC', 'VNQ']) { const k = D.P[a][t] > sma(a, t, 10) ? a : 'SHY'; w[k] = (w[k] || 0) + .2; } return w; } },
+    { id: 'rp', name: '리스크 패리티(달리오식 단순화)', desc: '주식·장기채·중기채·금·원자재의 최근 12개월 변동성을 재서, 덜 흔들리는 자산일수록 많이 담아 각 자산이 같은 크기의 위험을 지도록 합니다. 레이 달리오 올웨더의 바탕이 된 생각이에요.', ps: [pReb(1)],
+      fn: () => t => { const as = ['SPY', 'TLT', 'IEF', 'GLD', 'DBC'], iv = as.map(a => 1 / vol(a, t, 12)); if (!iv.every(Number.isFinite)) return { SPY: .3, TLT: .4, IEF: .15, GLD: .075, DBC: .075 }; const s = iv.reduce((a, b) => a + b, 0), w = {}; as.forEach((a, i) => (w[a] = iv[i] / s)); return w; } },
     { id: 'vaa', name: 'VAA(공격형 단순화)', desc: '공격 자산(미국·선진국·신흥국·리츠)의 모멘텀 점수(1·3·6·12개월 가중)가 모두 양수면 가장 강한 하나에, 하나라도 음수면 방어 자산(장기채·중기채·단기채) 중 최강에 투자합니다.', ps: [],
       fn: () => t => { const o = ['SPY', 'EFA', 'EEM', 'VNQ']; return o.every(k => score13612(k, t) > 0) ? { [best(o, score13612, t)]: 1 } : { [best(['TLT', 'IEF', 'SHY'], score13612, t)]: 1 }; } },
   ],
@@ -70,6 +74,23 @@ export const STRATEGIES = {
       fn: p => t => topN((k, t) => -pos(D.PSR[k]?.[t]), t, p.n) },
     { id: 'canslim', needs: [], name: 'RS 추세 추종(오닐·미너비니)', desc: '1년 주가 상승률이 상위권(RS 레이팅)이면서 미너비니 추세 조건(이동평균 정배열, 52주 고점 근처 등)을 많이 만족하는 종목을 담습니다.', ps: [{ k: 'rsmin', l: 'RS 레이팅 최소(1~99)', v: 80, min: 1, max: 99 }, { k: 'tmin', l: '추세 조건 최소(0~6)', v: 5, min: 0, max: 6 }, pN, pReb(1)],
       fn: p => t => { const sc = factorScores(t); return topN((k, t) => (sc[k]?.rs >= p.rsmin && trend(k, t) >= p.tmin ? sc[k].rs : NaN), t, p.n); } },
+    { id: 'netnet', needs: ['ncav'], name: '넷넷(벤저민 그레이엄)', desc: '시가총액이 순유동자산(유동자산 − 모든 부채)의 3분의 2 이하인, 청산가치보다 싼 종목을 담습니다. 조건에 맞는 종목이 적으면 그만큼만 담고 나머지는 현금으로 둬요.', ps: [{ k: 'max', l: '시가총액 ÷ 순유동자산 최대', v: .67, min: .1, max: 2, step: .01 }, pN, pReb(12)],
+      fn: p => t => topN((k, t) => { const x = D.NCAV[k]?.[t]; return x > 0 && x <= p.max ? -x : NaN; }, t, p.n) },
+    { id: 'grahamdef', needs: ['per', 'pbr', 'eps', 'cap', 'cr', 'pos5', 'dy'], name: '방어적 투자자(벤저민 그레이엄)', desc: '그레이엄이 「현명한 투자자」에서 제시한 7가지 조건(충분한 규모, 유동비율 2 이상, 꾸준한 흑자, 배당, 이익 성장, PER 15 이하, PER×PBR 22.5 이하)을 많이 만족하는 종목 중 가장 싼 종목을 담습니다.', ps: [{ k: 'min', l: '조건 만족 최소(0~7)', v: 6, min: 0, max: 7 }, pN, pReb(12)],
+      fn: p => t => topN((k, t) => (grahamDef(k, t) >= p.min ? -graham(k, t) : NaN), t, p.n) },
+    { id: 'buffett', needs: ['roe5', 'debt', 'eps', 'per', 'ey'], name: '버핏식 우량주(근사)', desc: '최근 5년 중 4년 이상 ROE 15% 이상, 부채비율 100% 이하, 5년 전보다 이익 증가, PER 25 이하인 종목(버핏이 강조한 꾸준한 수익성·낮은 부채·합리적 가격) 중 이익수익률이 높은 종목을 담습니다.', ps: [{ k: 'min', l: '조건 만족 최소(0~4)', v: 4, min: 0, max: 4 }, pN, pReb(12)],
+      fn: p => t => topN((k, t) => (buffett(k, t) >= p.min ? (D.EY[k]?.[t] ?? 100 / D.PER[k]?.[t]) : NaN), t, p.n) },
+    { id: 'supervalue', needs: ['per', 'pbr', 'psr', 'pcr', 'cap'], name: '슈퍼밸류(강환국 근사)', desc: '시가총액 하위 20% 소형주 안에서 PER·PBR·PSR·PCR 순위를 더해 가장 싼 종목을 담습니다. PCR(영업현금흐름)은 미국만 있어 한국은 세 지표로 계산해요.', ps: [pN, pReb(3)],
+      fn: p => t => { const small = capTop(t, -20); if (!small) return {}; const keep = k => small.has(k); const ranks = ['PER', 'PBR', 'PSR', 'PCR'].map(f => rankOf((k, t) => (keep(k) ? -pos(D[f][k]?.[t]) : NaN), t)).filter(r => Object.keys(r).length);
+        return topN(k => (keep(k) && ranks.every(r => k in r) ? -ranks.reduce((a, r) => a + r[k], 0) : NaN), t, p.n); } },
+    { id: 'newmagic', needs: ['gpa', 'roe', 'pbr'], name: '신마법공식(강환국 근사)', desc: 'GP/A(매출총이익÷자산) 순위와 PBR 순위를 더해 가장 좋은 종목을 담습니다. 한국은 매출총이익이 없어 ROE로 대신해요.', ps: [pN, pReb(3)],
+      fn: p => t => { const q = rankOf((k, t) => D.GPA[k]?.[t] ?? D.ROE[k]?.[t], t), b = rankOf((k, t) => -pos(D.PBR[k]?.[t]), t); return topN(k => (k in q && k in b ? -(q[k] + b[k]) : NaN), t, p.n); } },
+    { id: 'divgrowth', needs: ['dgy', 'dy'], name: '배당 성장(배당 귀족)', desc: '배당을 정해진 해 이상 연속으로 늘려 온 종목 중 배당수익률이 높은 종목을 담습니다. 미국에서는 25년 이상이면 배당 귀족이라 불러요(데이터가 2006년부터라 최대 약 19년까지 셀 수 있어요).', ps: [{ k: 'min', l: '배당 연속 증가 최소(년)', v: 5, min: 1, max: 19 }, pN, pReb(12)],
+      fn: p => t => topN((k, t) => (D.DGY[k]?.[t] >= p.min ? D.DY[k]?.[t] : NaN), t, p.n) },
+    { id: 'acquirer', needs: ['ey'], name: '인수자 배수(토비아스 칼라일)', desc: '기업가치를 영업이익으로 나눈 인수자 배수가 가장 낮은, 회사를 통째로 사는 사람 입장에서 가장 싼 종목을 담습니다.', ps: [pN, pReb(3)],
+      fn: p => t => topN((k, t) => (D.EY[k]?.[t] > 0 ? D.EY[k][t] : NaN), t, p.n) },
+    { id: 'high52', needs: [], name: '52주 신고가 근접(조지·황)', desc: '주가가 최근 12개월 최고가에 가장 가까운 종목을 담습니다. 신고가 근처 종목이 계속 오르는 경향을 보인 조지·황(2004) 연구를 따른 모멘텀 전략이에요.', ps: [pN, pReb(1)],
+      fn: p => t => topN((k, t) => high52(k, t), t, p.n) },
     { id: 'roe', needs: ['roe'], name: '고ROE(우량주)', desc: '자기자본이익률(ROE)이 가장 높은 종목을 담습니다.', ps: [pN, pReb(3)], fn: p => t => topN((k, t) => D.ROE[k]?.[t], t, p.n) },
     { id: 'vm', needs: ['per'], name: '밸류+모멘텀 결합', desc: '저PER 순위와 모멘텀 순위를 더해 합산 순위가 높은 종목을 담습니다.', ps: [pN, pReb(3)],
       fn: p => t => { if (t < 12) return {}; const a = rankOf((k, t) => -pos(D.PER[k][t]), t), b = rankOf(m121, t); return topN(k => (k in a && k in b ? -(a[k] + b[k]) : NaN), t, p.n); } },

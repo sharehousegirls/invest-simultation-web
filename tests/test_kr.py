@@ -87,6 +87,10 @@ def test_investor_metrics():
     # F-스코어 검사: ROA>0, ROA 증가, 부채비율 감소, 유동비율 증가, 주식수 유지, 자산회전율 증가 = 6/6 → 9
     assert f["fs"][0] == 9
     assert f["gpa"][0] is None and f["bby"][0] is None  # 매출총이익·자사주 정보 없음
+    assert f["ncav"][0] == 20.0          # 1000 / (300 - 250)
+    assert math.isclose(f["cr"][0], 2.5)  # 300 / 120
+    assert f["pos5"][0] is None           # 연간 순이익이 2년치뿐(3년 미만)
+    assert f["acc"][0] is None and f["pcr"][0] is None  # 영업현금흐름 없음
 
 
 if __name__ == "__main__":

@@ -27,7 +27,8 @@ OUT_DIR = ROOT / "data" / "us"
 UNIVERSE = ROOT / "data" / "universe_us.csv"  # ticker,name,sector (자동 갱신, 실패 시 이 파일 사용)
 MULTI_CLASS = {"BRK-B", "BF-B"}
 FIELDS = {"per": 2, "pbr": 3, "roe": 1, "bps": 2, "eps": 2, "debt": 1, "cap": 2, "dy": 2,
-          "psr": 2, "ey": 2, "roc": 1, "gpa": 1, "fs": 0, "z": 2, "bby": 2}  # 필드: 소수 자리
+          "psr": 2, "ey": 2, "roc": 1, "gpa": 1, "fs": 0, "z": 2, "bby": 2,
+          "ncav": 2, "acc": 1, "roe5": 0, "pos5": 0, "cr": 2, "pcr": 2, "dgy": 0}  # 필드: 소수 자리
 
 ETFS = ["SPY", "QQQ", "EFA", "EEM", "VNQ", "TLT", "IEF", "SHY", "GLD", "DBC"]
 FIRST_MONTH = "2006-12"  # 모든 ETF가 상장된 이후(DBC 2006년 2월 상장)
@@ -121,6 +122,29 @@ def monthly_dy(daily: pd.DataFrame, months: list[str]) -> list:
             continue
         d = div[(div.index > end - pd.Timedelta(days=365)) & (div.index <= end)].sum()
         out.append(rnd(d / c.iloc[-1] * 100, 2) if c.iloc[-1] > 0 else None)
+    return out
+
+
+def monthly_dgy(daily: pd.DataFrame, months: list[str]) -> list:
+    """배당 연속 증가 연수: 그 달 기준 직전 완결 연도부터 거꾸로, 연간 배당 합계가 전년보다 늘어난 해가 몇 년 이어졌나"""
+    if "Dividends" not in daily:
+        return [None] * len(months)
+    div = daily["Dividends"].fillna(0)
+    if not (div > 0).any():
+        return [0] * len(months)  # 배당을 준 적 없음
+    first = daily.index.min().year
+    yearly = div.groupby(div.index.year).sum()
+    out = []
+    for ym in months:
+        y = int(ym[:4]) - 1
+        if y - 1 < first:  # 비교할 앞 연도 데이터 없음
+            out.append(None)
+            continue
+        n = 0
+        while y - 1 >= first and yearly.get(y, 0) > yearly.get(y - 1, 0) > 0:
+            n += 1
+            y -= 1
+        out.append(n)
     return out
 
 
@@ -265,7 +289,7 @@ def year_before(end: str) -> str:
         return (d - dt.timedelta(days=365)).isoformat()
 
 
-EXT_FIELDS = ("psr", "ey", "roc", "gpa", "fs", "z", "bby")
+EXT_FIELDS = ("psr", "ey", "roc", "gpa", "fs", "z", "bby", "ncav", "acc", "roe5", "pos5", "cr", "pcr")
 
 
 def metrics(ni, eq, li, sh, months: list[str], raw: pd.Series, cap_unit: float = 1e9,
@@ -280,6 +304,12 @@ def metrics(ni, eq, li, sh, months: list[str], raw: pd.Series, cap_unit: float =
       fs   F-스코어 0~9 (피오트로스키), 확인 가능한 항목 비율로 환산, 6개 이상일 때만
       z    Z-스코어 (알트만)
       bby  자사주 매입 수익률 = 연간 자사주 매입액/시가총액(%) — 배당수익률과 더하면 주주수익률(메브 페이버)
+      ncav 시가총액 / 순유동자산(유동자산-부채총계) (그레이엄 넷넷: 0.67 이하)
+      acc  발생액 = (순이익-영업현금흐름)/자산(%) (리처드 슬론: 낮을수록 이익의 질이 좋음)
+      roe5 최근 5개 사업연도 중 ROE 15% 이상인 해 수 (버핏식 꾸준한 수익성)
+      pos5 최근 5개 사업연도 중 흑자인 해 수 (그레이엄 이익 안정성)
+      cr   유동비율 = 유동자산/유동부채 (그레이엄 2 이상)
+      pcr  시가총액/영업현금흐름 (PCR, 강환국 슈퍼밸류 구성 요소)
     """
     ext = ext or {}
     E = {k: ext.get(k, []) for k in ("sales", "op", "gp", "cfo", "bb", "assets", "ca", "cl", "re")}
@@ -350,6 +380,21 @@ def metrics(ni, eq, li, sh, months: list[str], raw: pd.Series, cap_unit: float =
         else:
             out["z"].append(None)
         out["bby"].append(cur["bb"] / mc * 100 if ok(cur["bb"]) and cur["bb"] >= 0 else None)
+        ncav = cur["ca"] - l0 if ok(cur["ca"]) and ok(l0) else math.nan
+        out["ncav"].append(mc / ncav if ok(ncav) and ncav > 0 else None)
+        out["acc"].append((n0 - cur["cfo"]) / A * 100 if all(ok(x) for x in (n0, cur["cfo"], A)) and A > 0 else None)
+        out["cr"].append(cur["ca"] / cur["cl"] if ok(cur["ca"]) and ok(cur["cl"]) and cur["cl"] > 0 else None)
+        out["pcr"].append(mc / cur["cfo"] if ok(cur["cfo"]) and cur["cfo"] > 0 else None)
+        roes, poss, end = [], [], ne
+        for _ in range(5):
+            nj, ej = at_end(ni, end, d), at_end(eq, end, d)
+            if ok(nj):
+                poss.append(nj > 0)
+                if ok(ej) and ej > 0:
+                    roes.append(nj / ej >= 0.15)
+            end = year_before(end)
+        out["roe5"].append(sum(roes) if len(roes) >= 3 else None)
+        out["pos5"].append(sum(poss) if len(poss) >= 3 else None)
     return out
 
 
@@ -497,7 +542,7 @@ def main() -> int:
             adj, raw = monthly_px(d)
             px = [rnd(adj.get(m), 4) for m in months]
             if sum(v is not None for v in px) >= 13:
-                px_m[t] = (px, raw, split_events(d), monthly_dy(d, months))
+                px_m[t] = (px, raw, split_events(d), monthly_dy(d, months), monthly_dgy(d, months))
         print(f"  시세 {min(i + 50, len(tickers))}/{len(tickers)} (유효 {len(px_m)})")
 
     cik = {t: v[0] for t, v in listed.items()}
@@ -508,7 +553,7 @@ def main() -> int:
     zf = bulk_facts()
 
     stocks, missing = {}, {}
-    for t, (px, raw, spl, dy) in px_m.items():
+    for t, (px, raw, spl, dy, dgy) in px_m.items():
         fund = {k: [None] * len(months) for k in FIELDS}
         c = None if t in MULTI_CLASS else cik.get(t)
         facts = None
@@ -527,7 +572,7 @@ def main() -> int:
             except Exception as e:
                 if len(SEC_DIAG["errors"]) < 8:
                     SEC_DIAG["errors"].append(f"{t} {type(e).__name__}: {e}"[:200])
-        fund["dy"] = dy
+        fund["dy"], fund["dgy"] = dy, dgy
         lastcap = next((v for v in reversed(fund["cap"]) if v is not None), None)
         in_sp = t in sp
         if not in_sp and (lastcap is None or lastcap < MIN_CAP_BN):

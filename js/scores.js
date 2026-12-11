@@ -11,7 +11,8 @@ export const FACTORS = [
   { k: 'momentum', l: '모멘텀', d: '3·6·12개월(최근 1개월 제외) 상승률과 미너비니 추세 조건' },
   { k: 'dividend', l: '배당', d: '배당수익률과 주주수익률(배당+자사주 매입)' },
 ];
-export const SCORE_FIELDS = ['per', 'pbr', 'roe', 'eps', 'bps', 'debt', 'dy', 'cap', 'psr', 'ey', 'roc', 'gpa', 'fs', 'z', 'bby'];
+export const SCORE_FIELDS = ['per', 'pbr', 'roe', 'eps', 'bps', 'debt', 'dy', 'cap', 'psr', 'ey', 'roc', 'gpa', 'fs', 'z', 'bby',
+  'ncav', 'acc', 'roe5', 'pos5', 'cr', 'pcr', 'dgy'];
 
 const v = (src, k, t) => { const x = src[k]?.[t]; return Number.isFinite(x) ? x : NaN; };
 const pos = x => (x > 0 ? x : NaN);
@@ -22,6 +23,40 @@ const growth = (src, k, t) => { const a = v(src, k, t), b = v(src, k, t - 12); r
 export const peg = (k, t) => { const p = pos(v(D.PER, k, t)), g = growth(D.EPS, k, t); return Number.isFinite(p) && g > 0 && g <= 1 ? p / (g * 100) : NaN; };
 // 그레이엄 넘버 대비 주가 = √(PER × PBR ÷ 22.5). 1 미만이면 그레이엄 기준 적정가보다 쌈
 export const graham = (k, t) => { const a = pos(v(D.PER, k, t)), b = pos(v(D.PBR, k, t)); return Number.isFinite(a) && Number.isFinite(b) ? Math.sqrt(a * b / 22.5) : NaN; };
+// PEGY(피터 린치) = PER ÷ (EPS 성장률% + 배당수익률%). 배당주까지 공평하게 보는 PEG
+export const pegy = (k, t) => { const p = pos(v(D.PER, k, t)), g = growth(D.EPS, k, t), y = v(D.DY, k, t) || 0; const d = (Number.isFinite(g) && g <= 1 ? g * 100 : NaN) + y; return Number.isFinite(p) && d > 0 ? p / d : NaN; };
+// 인수자 배수(토비아스 칼라일) = 기업가치 ÷ 영업이익 = 100 ÷ 이익수익률(%)
+export const acqMult = (k, t) => { const e = v(D.EY, k, t); return e > 0 ? 100 / e : NaN; };
+// 52주 신고가 근접도(조지·황) = 주가 ÷ 최근 12개월 최고가
+export const high52 = (k, t) => { const P = D.P[k]; if (t < 11 || !(P[t] > 0)) return NaN; let hi = 0; for (let i = t - 11; i <= t; i++) { if (!(P[i] > 0)) return NaN; hi = Math.max(hi, P[i]); } return P[t] / hi; };
+// 그레이엄 방어적 투자자 7가지 조건(근사): 만족 개수
+export function grahamDef(k, t) {
+  const per = v(D.PER, k, t), pbr = v(D.PBR, k, t), eps = v(D.EPS, k, t), e3 = v(D.EPS, k, t - 36);
+  const checks = [
+    [v(D.CAP, k, t), x => capRank(t)[k] <= .3],                        // 규모: 시가총액 상위 30%
+    [v(D.CR, k, t), x => x >= 2],                                       // 재무 상태: 유동비율 2 이상
+    [v(D.POS5, k, t), x => x >= 5],                                     // 이익 안정성: 5년 연속 흑자
+    [v(D.DY, k, t), x => x > 0],                                        // 배당 기록: 배당 지급 중
+    [e3 > 0 && Number.isFinite(eps) ? eps / e3 : NaN, x => x >= 1.33 ** (3 / 10)], // 이익 성장: 3년 전 대비 증가(10년 33%를 3년으로 환산)
+    [per, x => x > 0 && x <= 15],                                       // 적당한 PER
+    [per > 0 && pbr > 0 ? per * pbr : NaN, x => x <= 22.5],             // PER × PBR ≤ 22.5
+  ].filter(([x]) => Number.isFinite(x));
+  return checks.length >= 5 ? Math.round(checks.filter(([x, f]) => f(x)).length / checks.length * 7) : NaN;
+}
+// 버핏식 체크리스트(근사): 꾸준한 고ROE, 낮은 부채, 이익 성장, 합리적 가격 → 0~4
+export function buffett(k, t) {
+  const per = v(D.PER, k, t), e5 = v(D.EPS, k, t - 60), eps = v(D.EPS, k, t);
+  const checks = [[v(D.ROE5, k, t), x => x >= 4], [v(D.DEBT, k, t), x => x <= 100], [e5 > 0 && Number.isFinite(eps) ? eps / e5 : NaN, x => x > 1], [per, x => x > 0 && x <= 25]]
+    .filter(([x]) => Number.isFinite(x));
+  return checks.length >= 3 ? Math.round(checks.filter(([x, f]) => f(x)).length / checks.length * 4) : NaN;
+}
+const capRankCache = new Map();
+function capRank(t) {
+  const key = `${D.VER}|${t}`; if (capRankCache.has(key)) return capRankCache.get(key);
+  const a = D.SK.map(k => [k, v(D.CAP, k, t)]).filter(x => Number.isFinite(x[1])).sort((x, y) => y[1] - x[1]);
+  const r = {}; a.forEach(([k], i) => (r[k] = i / Math.max(1, a.length - 1)));
+  if (capRankCache.size > 400) capRankCache.clear(); capRankCache.set(key, r); return r;
+}
 // 미너비니 트렌드 템플릿(월봉 근사): 6개 가격 조건 중 만족 개수
 export function trend(k, t) {
   const P = D.P[k]; if (t < 12 || !(P[t] > 0)) return NaN;
@@ -46,14 +81,17 @@ const RAW = {
   zz: (k, t) => Math.min(v(D.Z, k, t), 10), trend: (k, t) => trend(k, t),
   shy: (k, t) => (Number.isFinite(v(D.DY, k, t)) || Number.isFinite(v(D.BBY, k, t)) ? (v(D.DY, k, t) || 0) + (v(D.BBY, k, t) || 0) : NaN),
   r12: (k, t) => ret(k, t, 12, 0),
+  lpegy: (k, t) => -pegy(k, t), lncav: (k, t) => -v(D.NCAV, k, t), lpcr: (k, t) => 1 / pos(v(D.PCR, k, t)),
+  roe5: (k, t) => v(D.ROE5, k, t), lacc: (k, t) => -v(D.ACC, k, t), cr: (k, t) => Math.min(v(D.CR, k, t), 5), pos5: (k, t) => v(D.POS5, k, t),
+  h52: (k, t) => high52(k, t), dgy: (k, t) => v(D.DGY, k, t),
 };
 const PARTS = {
-  value: ['ep', 'bp', 'dy', 'sp', 'eyy', 'grah', 'lpeg'],   // PER·PBR·배당·PSR(피셔)·이익수익률(그린블랫)·그레이엄·PEG(린치)
+  value: ['ep', 'bp', 'dy', 'sp', 'eyy', 'grah', 'lpeg', 'lpegy', 'lpcr'], // PER·PBR·배당·PSR(피셔)·이익수익률(그린블랫·칼라일)·그레이엄·PEG·PEGY(린치)·PCR
   growth: ['epsg', 'bpsg'],
-  quality: ['roe', 'roc', 'gpa', 'fs'],                      // ROE·자본수익률(그린블랫)·GP/A(노비마크스)·F-스코어(피오트로스키)
-  safety: ['lowdebt', 'lowvol', 'zz'],                       // 부채·변동성·Z-스코어(알트만)
-  momentum: ['m3', 'm6', 'm12', 'trend'],                    // 기간 수익률·트렌드 템플릿(미너비니)
-  dividend: ['dy', 'shy'],                                   // 배당·주주수익률(메브 페이버)
+  quality: ['roe', 'roc', 'gpa', 'fs', 'roe5', 'lacc'],      // ROE·자본수익률·GP/A(노비마크스)·F-스코어(피오트로스키)·꾸준한 ROE(버핏)·발생액(슬론)
+  safety: ['lowdebt', 'lowvol', 'zz', 'cr', 'pos5'],         // 부채·변동성·Z-스코어(알트만)·유동비율·이익 안정성(그레이엄)
+  momentum: ['m3', 'm6', 'm12', 'trend', 'h52'],             // 기간 수익률·트렌드 템플릿(미너비니)·52주 신고가 근접(조지·황)
+  dividend: ['dy', 'shy', 'dgy'],                            // 배당·주주수익률(메브 페이버)·배당 연속 증가(배당 귀족)
 };
 
 // 백분위: 같은 그룹(업종 비교 시) 안에서 순위 → 0~100
