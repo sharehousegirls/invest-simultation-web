@@ -3,27 +3,145 @@ ok test_common_shares
 ok test_naver_regex
 ok test_metrics_with_dart_series
 ok test_split_after_report_adjusts_shares
-  naver_api: 200개
-한국 종목 200개
-  2015년 재무 완료 (DART 호출 누적 203)
-  2016년 재무 완료 (DART 호출 누적 405)
-  2017년 재무 완료 (DART 호출 누적 607)
-  2018년 재무 완료 (DART 호출 누적 809)
-  2019년 재무 완료 (DART 호출 누적 1011)
-  2020년 재무 완료 (DART 호출 누적 1213)
-  2021년 재무 완료 (DART 호출 누적 1415)
-  2022년 재무 완료 (DART 호출 누적 1617)
-  2023년 재무 완료 (DART 호출 누적 1819)
-  2024년 재무 완료 (DART 호출 누적 2021)
-  2025년 재무 완료 (DART 호출 누적 2223)
-재무 데이터가 있는 종목: 187/197
-  bps.json: 0.29 MB
-  cap.json: 0.27 MB
-  debt.json: 0.22 MB
-  eps.json: 0.27 MB
-  meta.json: 0.03 MB
-  pbr.json: 0.23 MB
-  per.json: 0.21 MB
-  px.json: 0.33 MB
-  roe.json: 0.21 MB
-result: success at 2026-12-11T10:24:39Z
+  naver_api: 2598개
+한국 종목 2598개
+HTTP Error 404: {"quoteSummary":{"result":null,"error":{"code":"Not Found","description":"Quote not found for symbol: 121800.KQ"}}}
+$121800.KQ: possibly delisted; no timezone found
+HTTP Error 404: {"quoteSummary":{"result":null,"error":{"code":"Not Found","description":"Quote not found for symbol: 377460.KQ"}}}
+$377460.KQ: possibly delisted; no timezone found
+
+2 Failed downloads:
+['121800.KQ', '377460.KQ']: possibly delisted; no timezone found
+$066410.KQ: possibly delisted; no timezone found
+
+1 Failed download:
+['066410.KQ']: possibly delisted; no timezone found
+$217480.KQ: possibly delisted; no timezone found
+
+1 Failed download:
+['217480.KQ']: possibly delisted; no timezone found
+$068940.KQ: possibly delisted; no timezone found
+
+1 Failed download:
+['068940.KQ']: possibly delisted; no timezone found
+$043220.KQ: possibly delisted; no price data found  (1d 2006-11-01 -> 2026-12-12)
+
+1 Failed download:
+['043220.KQ']: possibly delisted; no price data found  (1d 2006-11-01 -> 2026-12-12)
+$214610.KQ: possibly delisted; no timezone found
+
+1 Failed download:
+['214610.KQ']: possibly delisted; no timezone found
+  retry 1: ['121800.KQ', '377460.KQ', '066410.KQ', '217480.KQ', '068940.KQ', '043220.KQ', '214610.KQ']
+$121800.KQ: possibly delisted; no timezone found
+
+1 Failed download:
+['121800.KQ']: possibly delisted; no timezone found
+$377460.KQ: possibly delisted; no timezone found
+
+1 Failed download:
+['377460.KQ']: possibly delisted; no timezone found
+$066410.KQ: possibly delisted; no timezone found
+
+1 Failed download:
+['066410.KQ']: possibly delisted; no timezone found
+$217480.KQ: possibly delisted; no timezone found
+
+1 Failed download:
+['217480.KQ']: possibly delisted; no timezone found
+$068940.KQ: possibly delisted; no timezone found
+
+1 Failed download:
+['068940.KQ']: possibly delisted; no timezone found
+$043220.KQ: possibly delisted; no price data found  (1d 2006-11-01 -> 2026-12-12)
+
+1 Failed download:
+['043220.KQ']: possibly delisted; no price data found  (1d 2006-11-01 -> 2026-12-12)
+$214610.KQ: possibly delisted; no timezone found
+
+1 Failed download:
+['214610.KQ']: possibly delisted; no timezone found
+  retry 2: ['121800.KQ', '377460.KQ', '066410.KQ', '217480.KQ', '068940.KQ', '043220.KQ', '214610.KQ']
+$121800.KQ: possibly delisted; no timezone found
+
+1 Failed download:
+['121800.KQ']: possibly delisted; no timezone found
+$377460.KQ: possibly delisted; no timezone found
+
+1 Failed download:
+['377460.KQ']: possibly delisted; no timezone found
+$066410.KQ: possibly delisted; no timezone found
+
+1 Failed download:
+['066410.KQ']: possibly delisted; no timezone found
+$217480.KQ: possibly delisted; no timezone found
+
+1 Failed download:
+['217480.KQ']: possibly delisted; no timezone found
+$068940.KQ: possibly delisted; no timezone found
+
+1 Failed download:
+['068940.KQ']: possibly delisted; no timezone found
+$043220.KQ: possibly delisted; no price data found  (1d 2006-11-01 -> 2026-12-12)
+
+1 Failed download:
+['043220.KQ']: possibly delisted; no price data found  (1d 2006-11-01 -> 2026-12-12)
+$214610.KQ: possibly delisted; no timezone found
+
+1 Failed download:
+['214610.KQ']: possibly delisted; no timezone found
+  retry 3: ['121800.KQ', '377460.KQ', '066410.KQ', '217480.KQ', '068940.KQ', '043220.KQ', '214610.KQ']
+$121800.KQ: possibly delisted; no timezone found
+
+1 Failed download:
+['121800.KQ']: possibly delisted; no timezone found
+$377460.KQ: possibly delisted; no timezone found
+
+1 Failed download:
+['377460.KQ']: possibly delisted; no timezone found
+$066410.KQ: possibly delisted; no timezone found
+
+1 Failed download:
+['066410.KQ']: possibly delisted; no timezone found
+$217480.KQ: possibly delisted; no timezone found
+
+1 Failed download:
+['217480.KQ']: possibly delisted; no timezone found
+$068940.KQ: possibly delisted; no timezone found
+
+1 Failed download:
+['068940.KQ']: possibly delisted; no timezone found
+$043220.KQ: possibly delisted; no price data found  (1d 2006-11-01 -> 2026-12-12)
+
+1 Failed download:
+['043220.KQ']: possibly delisted; no price data found  (1d 2006-11-01 -> 2026-12-12)
+$214610.KQ: possibly delisted; no timezone found
+
+1 Failed download:
+['214610.KQ']: possibly delisted; no timezone found
+  no price data: 121800.KQ
+  no price data: 377460.KQ
+  no price data: 066410.KQ
+  no price data: 217480.KQ
+  no price data: 068940.KQ
+  no price data: 043220.KQ
+  no price data: 214610.KQ
+  2025년 주식수 확인 (DART 호출 누적 2882)
+  2024년 주식수 확인 (DART 호출 누적 5477)
+  2023년 주식수 확인 (DART 호출 누적 8072)
+  2022년 주식수 확인 (DART 호출 누적 10667)
+  2021년 주식수 확인 (DART 호출 누적 13262)
+  2020년 주식수 확인 (DART 호출 누적 15857)
+  2019년 주식수 확인 (DART 호출 누적 18000)
+  DART 호출 한도(18000)에 도달 — 나머지는 다음 실행에서 이어서 받습니다
+재무 데이터가 있는 종목: 2231/2511
+  bps.json: 3.26 MB
+  cap.json: 2.99 MB
+  debt.json: 2.79 MB
+  eps.json: 3.13 MB
+  meta.json: 0.13 MB
+  pbr.json: 2.86 MB
+  per.json: 2.48 MB
+  px.json: 3.91 MB
+  roe.json: 2.65 MB
+result: success at 2026-12-11T19:21:07Z
