@@ -17,7 +17,7 @@ function reset(market) {
   for (const k of Object.keys(D)) delete D[k];
   D.VER = ++VER; // 데이터가 바뀌었음을 점수 캐시 등에 알림
   Object.assign(D, { market, source: 'sample', updated: null, dates: [], N: 0, P: {}, R: {}, ETF: [], SK: [], NAME: {}, SECTOR: {}, IDX: {},
-    PER: {}, PBR: {}, CAP: {}, ROE: {}, BPS: {}, EPS: {}, DEBT: {}, DY: {}, PSR: {}, EY: {}, ROC: {}, GPA: {}, FS: {}, Z: {}, BBY: {} }, MARKETS[market] || MARKETS.us);
+    PER: {}, PBR: {}, CAP: {}, ROE: {}, BPS: {}, EPS: {}, DEBT: {}, DY: {}, PSR: {}, EY: {}, ROC: {}, GPA: {}, FS: {}, Z: {}, BBY: {}, NCAV: {}, ACC: {}, ROE5: {}, POS5: {}, CR: {}, PCR: {}, DGY: {} }, MARKETS[market] || MARKETS.us);
   loaded.clear();
 }
 
@@ -34,7 +34,8 @@ function finish() {
 }
 
 const FKEY = { per: 'PER', pbr: 'PBR', cap: 'CAP', roe: 'ROE', bps: 'BPS', eps: 'EPS', debt: 'DEBT', dy: 'DY',
-  psr: 'PSR', ey: 'EY', roc: 'ROC', gpa: 'GPA', fs: 'FS', z: 'Z', bby: 'BBY' };
+  psr: 'PSR', ey: 'EY', roc: 'ROC', gpa: 'GPA', fs: 'FS', z: 'Z', bby: 'BBY',
+  ncav: 'NCAV', acc: 'ACC', roe5: 'ROE5', pos5: 'POS5', cr: 'CR', pcr: 'PCR', dgy: 'DGY' };
 let BASE = 'data/us/';
 const loaded = new Set();
 reset('us');
@@ -103,7 +104,9 @@ function useSample() {
       v = .97 * v + .24 * gs();
       D.PER[k][t] = Math.exp(2.7 - .35 * v + .15 * gs()); D.PBR[k][t] = Math.exp(.5 - .35 * v + .15 * gs());
       D.ROE[k][t] = 100 * D.PBR[k][t] / D.PER[k][t] + 2 * q; D.DY[k][t] = Math.max(0, dy0 + .3 * v);
-      for (const f of ['PSR', 'EY', 'ROC', 'GPA', 'FS', 'Z', 'BBY']) D[f][k] ||= [];
+      for (const f of ['PSR', 'EY', 'ROC', 'GPA', 'FS', 'Z', 'BBY', 'NCAV', 'ACC', 'ROE5', 'POS5', 'CR', 'PCR', 'DGY']) D[f][k] ||= [];
+      D.NCAV[k][t] = Math.exp(1 - .4 * v + .3 * gs()); D.ACC[k][t] = -2 * q + gs(); D.ROE5[k][t] = Math.max(0, Math.min(5, Math.round(2 + 1.5 * q)));
+      D.POS5[k][t] = Math.max(2, Math.min(5, Math.round(4 + q))); D.CR[k][t] = Math.max(.5, 1.6 + .4 * q); D.PCR[k][t] = D.PER[k][t] * .8; D.DGY[k][t] = Math.max(0, Math.round(3 + 4 * q));
       D.PSR[k][t] = Math.exp(.3 - .3 * v + .2 * gs()); D.EY[k][t] = 100 / D.PER[k][t] * 1.3; D.ROC[k][t] = D.ROE[k][t] * 1.2;
       D.GPA[k][t] = 25 + 8 * q; D.FS[k][t] = Math.max(0, Math.min(9, Math.round(5 + 1.5 * q + gs()))); D.Z[k][t] = 2.5 + q - lev / 100; D.BBY[k][t] = Math.max(0, 1 + gs()); D.DEBT[k][t] = Math.max(5, lev * (1 + .1 * gs()));
     }

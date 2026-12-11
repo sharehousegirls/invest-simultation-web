@@ -89,6 +89,15 @@ def test_dividend_yield():
     assert dy == [0.0, 4.0, 3.0], dy  # 2021-03: 2020-03-16 배당이 365일 밖으로
 
 
+def test_dividend_growth_years():
+    idx = pd.date_range("2016-01-01", "2021-12-31", freq="B")
+    df = pd.DataFrame({"Close": 100.0, "Dividends": 0.0}, index=idx)
+    for y, a in [(2016, 1.0), (2017, 1.1), (2018, 1.2), (2019, 1.2), (2020, 1.3), (2021, 1.4)]:
+        df.loc[f"{y}-06-15", "Dividends"] = a
+    g = fd.monthly_dgy(df, ["2017-03", "2019-03", "2020-03", "2022-01"])
+    assert g == [None, 2, 0, 2], g  # 2018까지 2년 증가, 2019 동결로 끊김, 2020·2021 다시 2년
+
+
 if __name__ == "__main__":
     for name, f in list(globals().items()):
         if name.startswith("test_"):
