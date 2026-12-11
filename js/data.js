@@ -51,7 +51,8 @@ function useReal(meta, px) {
   for (const [k, s] of Object.entries(meta.stocks || {})) {
     if (!px[k]) continue;
     D.SK.push(k);
-    D.NAME[k] = s.n || k;
+    // SEC 목록의 대문자 회사명은 읽기 쉽게 단어 첫 글자만 대문자로
+    D.NAME[k] = s.n && /[A-Z]{3}/.test(s.n) && s.n === s.n.toUpperCase() ? s.n.toLowerCase().replace(/\b([a-z])/g, c => c.toUpperCase()).replace(/\b(Inc|Corp|Co|Ltd|Llc|Plc)\b/g, w => w) : (s.n || k);
     D.SECTOR[k] = s.s || ''; D.IDX[k] = s.u ?? 1;
     D.P[k] = px[k].map(num);
   }

@@ -74,6 +74,7 @@ function renderCtl() {
   const noFund = false; // 재무 데이터는 필요할 때 받으므로 받은 뒤 renderWarn()에서 판단
   $('pick').innerHTML = `<label class="f">전략<select id="sel">${list(cat).map(x => `<option value="${x.id}"${x.id === s.id ? ' selected' : ''}>${x.name}</option>`).join('')}</select></label>
     <p class="desc">${s.desc}${cat === 'factor' ? ` <span class="small">대상: ${D.source === 'real' ? `${D.UNIV} ${D.SK.length}개` : '가상 종목 40개'}${D.source === 'real' && (s.needs || []).length ? (s.custom ? ` · 재무 점수(가치·성장·수익성·배당)는 ${D.FUND_FROM}부터 있어, 그 전에는 모멘텀·안정성 점수로만 고릅니다` : ` · 재무 지표는 ${D.FUND_FROM}부터 있어 그 이전 기간은 현금으로 계산됩니다`) : ''}</span>` : ''}</p>
+    ${s.pick ? `<ol class="rule" id="rule" aria-label="고르는 방법">${ruleHtml(s)}</ol>` : ''}
     <p class="desc warn" id="fundwarn"${noFund ? '' : ' hidden'}>이 전략에 필요한 재무 데이터가 아직 없어 결과가 현금으로 표시됩니다.</p>`;
   const v = vals[s.id] || {};
   if (s.custom) { $('params').innerHTML = univSel() + multiPanel(); return; }
@@ -102,6 +103,16 @@ function univAllow() {
   if (u === 'all') return [null, ''];
   const f = { KOSPI: k => D.SECTOR[k] === 'KOSPI', KOSDAQ: k => D.SECTOR[k] === 'KOSDAQ', SP500: k => D.IDX[k] === 1, NOTSP: k => D.IDX[k] === 0 }[u];
   return [new Set(D.SK.filter(f)), ' · ' + UNIV_OPTS[D.market].find(o => o[0] === u)[1]];
+}
+function ruleHtml(s) {
+  const p = curParams(s), wt = s.custom && p.wt === 'score' ? '점수가 높을수록 많이' : '똑같은 비중으로';
+  return `<li>대상: ${esc(univLabel())}</li>${s.pick(p).map(x => `<li>${esc(x)}</li>`).join('')}<li>상위 ${p.n ?? 10}개를 ${wt}, ${{ 1: '매달', 3: '석 달마다', 6: '여섯 달마다', 12: '1년마다' }[p.reb ?? 1] || '매달'} 다시 고르기</li>`;
+}
+const univLabel = () => (D.source !== 'real' ? '가상 종목 40개' : UNIV_OPTS[D.market]?.find(o => o[0] === univKey())?.[1] || D.UNIV);
+// 지금 화면의 파라미터 값(고르는 방법 설명용)
+function curParams(s) {
+  if (s.custom) { const c = multiCfg(); return { ...c, n: +c.n, reb: +c.reb }; }
+  const p = {}; s.ps.forEach(q => { const v = (vals[s.id] || {})[q.k] ?? q.v; p[q.k] = q.type === 'sel' && !isNaN(+v) ? +v : q.type ? v : +v; }); return p;
 }
 function multiPanel() {
   const c = multiCfg(), opt = (arr, cur) => arr.map(([v, l]) => `<option value="${v}"${String(cur) === String(v) ? ' selected' : ''}>${l}</option>`).join('');
@@ -417,6 +428,7 @@ function bind() {
     if (t.id === 'sel') { cur[cat] = t.value; renderCtl(); compute(); return; }
     if (t.dataset.p) { const id = strat().id; (vals[id] = vals[id] || {})[t.dataset.p] = t.value; }
     if (t.dataset.univ) vals['__univ_' + D.market] = t.value;
+    queueMicrotask(() => { const r = document.getElementById('rule'); if (r && strat().pick) r.innerHTML = ruleHtml(strat()); });
     if (t.dataset.preset) {
       const p = PRESETS[+t.value]; if (!p) return;
       vals.multi = { ...MULTI0, w: { value: 0, growth: 0, quality: 0, safety: 0, momentum: 0, dividend: 0, ...p.w }, min: {}, n: p.n, reb: p.reb, capPct: p.capPct ?? '', bySector: false, wt: 'eq' };
