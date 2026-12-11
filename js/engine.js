@@ -72,6 +72,8 @@ export function stats(eq, s) {
   for (const v of eq) { pk = Math.max(pk, v); dd = Math.min(dd, v / pk - 1); }
   const yr = {};
   for (let i = 1; i <= n; i++) { const y = D.dates[s + i][0]; yr[y] = (yr[y] || 1) * (1 + rs[i - 1]); }
-  const ys = Object.values(yr).map(x => x - 1);
-  return { cagr: eq[n] ** (12 / n) - 1, vol: sd, sharpe: sd ? (mu - rf) * 12 / sd : 0, mdd: dd, fin: eq[n], bestY: Math.max(...ys), worstY: Math.min(...ys) };
+  const ye = Object.entries(yr).map(([y, x]) => [+y, x - 1]);
+  const bestE = ye.reduce((a, b) => (b[1] > a[1] ? b : a)), worstE = ye.reduce((a, b) => (b[1] < a[1] ? b : a));
+  return { cagr: eq[n] ** (12 / n) - 1, vol: sd, sharpe: sd ? (mu - rf) * 12 / sd : 0, mdd: dd, fin: eq[n],
+    bestY: bestE[1], bestYr: bestE[0], worstY: worstE[1], worstYr: worstE[0] };
 }
