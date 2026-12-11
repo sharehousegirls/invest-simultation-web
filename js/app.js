@@ -1,7 +1,7 @@
 import { D, loadData, ensureFields } from './data.js';
 import { run, stats } from './engine.js';
 import { STRATEGIES as ST, customStrategy } from './strategies.js';
-import { FACTORS, SCORE_FIELDS, factorScores, rankAt, composite } from './scores.js';
+import { FACTORS, SCORE_FIELDS, factorScores, rankAt, composite, peg, graham, trend } from './scores.js';
 
 // 점수 조합 전략 설정(기본값)
 const MULTI0 = { w: { value: 1, growth: 1, quality: 1, safety: 1, momentum: 1, dividend: 0 }, min: {}, bySector: false, capPct: '', n: 10, wt: 'eq', reb: 1 };
@@ -115,9 +115,11 @@ function multiPanel() {
     <div class="row2"><label class="f">비중<select data-mo="wt">${opt([['eq', '똑같이'], ['score', '점수 높을수록 많이']], c.wt)}</select></label>
     <label class="f">리밸런싱<select data-mo="reb">${opt([[1, '매월'], [3, '분기'], [6, '반기'], [12, '매년']], c.reb)}</select></label></div>`;
 }
-const hasFund = id => {
-  const src = id === 'pbr' ? D.PBR : id === 'small' ? D.CAP : id === 'roe' ? D.ROE : D.PER;
-  return D.SK.some(k => (src[k] || []).some(v => isFinite(v)));
+// 전략에 필요한 재무 항목이 실제로 들어 있는지(종목 하나라도 값이 있으면 있음)
+const FK = { per: 'PER', pbr: 'PBR', cap: 'CAP', roe: 'ROE', bps: 'BPS', eps: 'EPS', debt: 'DEBT', dy: 'DY', psr: 'PSR', ey: 'EY', roc: 'ROC', gpa: 'GPA', fs: 'FS', z: 'Z', bby: 'BBY' };
+const hasFund = () => {
+  const s = strat(), need = (s.custom ? ['per'] : s.needs || []).filter(f => FK[f]);
+  return need.every(f => D.SK.some(k => (D[FK[f]][k] || []).some(v => isFinite(v))));
 };
 
 function build(over = {}) {
@@ -312,12 +314,13 @@ async function board(me, e, my) {
   rows.sort((a, b) => (Number.isFinite(val(b)) ? val(b) : -1) - (Number.isFinite(val(a)) ? val(a) : -1));
   const [y, m] = D.dates[e], fmt = x => (Number.isFinite(x) ? Math.round(x) : '–');
   const raw = (src, k, d) => { const x = src[k]?.[e]; return Number.isFinite(x) ? x.toFixed(d) : '–'; };
+  const f2 = (x, d) => (Number.isFinite(x) ? x.toFixed(d) : '–');
   const cell = x => `<td class="sc" style="--s:${Number.isFinite(x) ? x : 0}">${fmt(x)}</td>`;
   const th = (k, l) => `<th><button type="button" data-bs="${k}" aria-pressed="${boardSort === k}">${l}</button></th>`;
   $('boardh').textContent = `종목 점수판 · ${y}년 ${m}월말`;
   $('boardnote').textContent = `${me.cfg ? '지금 설정한 가중치·최소 점수·시총 범위' : '모든 점수를 같은 비중으로 본 종합점수'} 기준으로 ${total}개 중 ${rows.length}개가 통과했어요. ${me.cfg ? '' : '‘점수 조합(멀티팩터)’ 전략에서 기준을 바꿀 수 있어요. '}점수 머리글을 누르면 정렬돼요.`;
-  box.innerHTML = `<table class="board stack"><thead><tr><th>종목</th>${th('c', '종합')}${FACTORS.map(f => th(f.k, f.l)).join('')}<th>PER</th><th>PBR</th><th>ROE</th><th>배당</th></tr></thead><tbody>${rows.slice(0, boardMore).map(([k, c, sc]) =>
-    `<tr${held.has(k) ? ' class="held"' : ''}><td><b>${esc(k)}</b> ${esc(D.NAME[k] || '')}${held.has(k) ? ' <span class="badge real">보유</span>' : ''}</td>${cell(c)}${FACTORS.map(f => cell(sc[f.k])).join('')}<td class="num">${raw(D.PER, k, 1)}</td><td class="num">${raw(D.PBR, k, 2)}</td><td class="num">${raw(D.ROE, k, 1)}</td><td class="num">${raw(D.DY, k, 1)}</td></tr>`).join('')}</tbody></table>
+  box.innerHTML = `<table class="board stack"><thead><tr><th>종목</th>${th('c', '종합')}${FACTORS.map(f => th(f.k, f.l)).join('')}<th>PER</th><th>PBR</th><th>ROE</th><th title="피터 린치">PEG</th><th title="켄 피셔">PSR</th><th title="벤저민 그레이엄">그레이엄</th><th title="조셉 피오트로스키">F</th><th title="에드워드 알트만">Z</th><th title="윌리엄 오닐">RS</th><th title="마크 미너비니">추세</th><th>배당</th></tr></thead><tbody>${rows.slice(0, boardMore).map(([k, c, sc]) =>
+    `<tr${held.has(k) ? ' class="held"' : ''}><td><b>${esc(k)}</b> ${esc(D.NAME[k] || '')}${held.has(k) ? ' <span class="badge real">보유</span>' : ''}</td>${cell(c)}${FACTORS.map(f => cell(sc[f.k])).join('')}<td class="num">${raw(D.PER, k, 1)}</td><td class="num">${raw(D.PBR, k, 2)}</td><td class="num">${raw(D.ROE, k, 1)}</td><td class="num">${f2(peg(k, e), 2)}</td><td class="num">${raw(D.PSR, k, 2)}</td><td class="num">${f2(graham(k, e), 2)}</td><td class="num">${raw(D.FS, k, 0)}</td><td class="num">${raw(D.Z, k, 1)}</td><td class="num">${Number.isFinite(sc.rs) ? sc.rs : '–'}</td><td class="num">${f2(trend(k, e), 0)}${Number.isFinite(trend(k, e)) ? '/6' : ''}</td><td class="num">${raw(D.DY, k, 1)}</td></tr>`).join('')}</tbody></table>
     ${rows.length > boardMore ? `<button type="button" class="btn" id="boardmore">${Math.min(50, rows.length - boardMore)}개 더 보기</button>` : ''}`;
 }
 

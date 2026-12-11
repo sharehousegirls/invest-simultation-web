@@ -87,7 +87,7 @@ h2{font-size:clamp(22px,2.6vw,30px);line-height:1.15;margin-bottom:14px}
 .mf select,.mf input{width:100%;min-height:40px;padding:4px 6px;background:var(--bg);border:1px solid var(--line);border-radius:3px}
 .mf td:first-child{font-weight:600;width:34%}
 /* 종목 점수판 */
-.board{border-collapse:collapse;width:100%;font-size:14px;min-width:860px}
+.board{border-collapse:collapse;width:100%;font-size:14px;min-width:1180px}
 .board th,.board td{padding:7px 8px;border-bottom:1px solid var(--line);text-align:right}
 .board th:first-child,.board td:first-child{text-align:left}
 .board th button{border:0;background:none;font:inherit;font-weight:600;color:var(--mute);cursor:pointer;min-height:32px;padding:0}
@@ -105,3 +105,5 @@ h2{font-size:clamp(22px,2.6vw,30px);line-height:1.15;margin-bottom:14px}
 .trades th{font-size:13px;color:var(--mute)}.trades td:first-child{white-space:nowrap;font-weight:600}
 .trades .buy{color:var(--teal)}.trades .sell{color:var(--claret)}
 .preset{margin-top:10px}
+.metrics{margin-top:10px;max-width:80ch}.metrics summary{cursor:pointer;font-weight:600;min-height:44px;display:flex;align-items:center}
+.metrics dt{font-weight:700;margin-top:10px}.metrics dd{margin:2px 0 0;font-size:14px}

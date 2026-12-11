@@ -4,18 +4,33 @@ import { D } from './data.js';
 import { vol } from './engine.js';
 
 export const FACTORS = [
-  { k: 'value', l: '가치', d: 'PER·PBR이 낮고 배당수익률이 높을수록 높은 점수' },
+  { k: 'value', l: '가치', d: 'PER·PBR·PSR·PEG·그레이엄 비율이 낮고 이익수익률·배당수익률이 높을수록 높은 점수' },
   { k: 'growth', l: '성장', d: '주당순이익(EPS)·주당순자산(BPS)의 1년 증가율' },
-  { k: 'quality', l: '수익성', d: '자기자본이익률(ROE)' },
-  { k: 'safety', l: '안정성', d: '부채비율과 주가 변동성이 낮을수록 높은 점수' },
-  { k: 'momentum', l: '모멘텀', d: '3·6·12개월(최근 1개월 제외) 주가 상승률' },
-  { k: 'dividend', l: '배당', d: '최근 12개월 배당수익률' },
+  { k: 'quality', l: '수익성', d: 'ROE·자본수익률·GP/A·F-스코어' },
+  { k: 'safety', l: '안정성', d: '부채비율·주가 변동성이 낮고 Z-스코어가 높을수록 높은 점수' },
+  { k: 'momentum', l: '모멘텀', d: '3·6·12개월(최근 1개월 제외) 상승률과 미너비니 추세 조건' },
+  { k: 'dividend', l: '배당', d: '배당수익률과 주주수익률(배당+자사주 매입)' },
 ];
-export const SCORE_FIELDS = ['per', 'pbr', 'roe', 'eps', 'bps', 'debt', 'dy', 'cap'];
+export const SCORE_FIELDS = ['per', 'pbr', 'roe', 'eps', 'bps', 'debt', 'dy', 'cap', 'psr', 'ey', 'roc', 'gpa', 'fs', 'z', 'bby'];
 
 const v = (src, k, t) => { const x = src[k]?.[t]; return Number.isFinite(x) ? x : NaN; };
 const pos = x => (x > 0 ? x : NaN);
 const growth = (src, k, t) => { const a = v(src, k, t), b = v(src, k, t - 12); return t >= 12 && b > 0 && Number.isFinite(a) ? a / b - 1 : NaN; };
+// ---- 유명 투자자 지표(브라우저에서 계산)
+// PEG(피터 린치) = PER ÷ EPS 1년 성장률(%). 이익이 늘어난 흑자 기업만.
+// 바닥에서 반등한 일회성 급증(100% 초과)은 성장률로 보기 어려워 제외
+export const peg = (k, t) => { const p = pos(v(D.PER, k, t)), g = growth(D.EPS, k, t); return Number.isFinite(p) && g > 0 && g <= 1 ? p / (g * 100) : NaN; };
+// 그레이엄 넘버 대비 주가 = √(PER × PBR ÷ 22.5). 1 미만이면 그레이엄 기준 적정가보다 쌈
+export const graham = (k, t) => { const a = pos(v(D.PER, k, t)), b = pos(v(D.PBR, k, t)); return Number.isFinite(a) && Number.isFinite(b) ? Math.sqrt(a * b / 22.5) : NaN; };
+// 미너비니 트렌드 템플릿(월봉 근사): 6개 가격 조건 중 만족 개수
+export function trend(k, t) {
+  const P = D.P[k]; if (t < 12 || !(P[t] > 0)) return NaN;
+  const sma = n => { let s = 0; for (let i = t - n + 1; i <= t; i++) { if (!(P[i] > 0)) return NaN; s += P[i]; } return s / n; };
+  const sma7 = sma(7), sma10 = sma(10); let hi = 0, lo = Infinity;
+  for (let i = t - 11; i <= t; i++) { if (!(P[i] > 0)) return NaN; hi = Math.max(hi, P[i]); lo = Math.min(lo, P[i]); }
+  let s10p = 0; for (let i = t - 10; i <= t - 1; i++) s10p += P[i]; s10p /= 10;
+  return [P[t] > sma7, P[t] > sma10, sma7 > sma10, sma10 > s10p, P[t] >= lo * 1.3, P[t] >= hi * .75].filter(Boolean).length;
+}
 const ret = (k, t, a, b) => (t >= a && D.P[k][t - b] > 0 && D.P[k][t - a] > 0 ? D.P[k][t - b] / D.P[k][t - a] - 1 : NaN);
 
 // 원지표: 높을수록 좋은 방향으로 맞춘다
@@ -25,8 +40,21 @@ const RAW = {
   roe: (k, t) => v(D.ROE, k, t),
   lowdebt: (k, t) => -v(D.DEBT, k, t), lowvol: (k, t) => -vol(k, t, 12),
   m3: (k, t) => ret(k, t, 4, 1), m6: (k, t) => ret(k, t, 7, 1), m12: (k, t) => ret(k, t, 12, 1),
+  // 유명 투자자 지표
+  sp: (k, t) => 1 / pos(v(D.PSR, k, t)), eyy: (k, t) => v(D.EY, k, t), grah: (k, t) => -graham(k, t), lpeg: (k, t) => -peg(k, t),
+  roc: (k, t) => v(D.ROC, k, t), gpa: (k, t) => v(D.GPA, k, t), fs: (k, t) => v(D.FS, k, t),
+  zz: (k, t) => Math.min(v(D.Z, k, t), 10), trend: (k, t) => trend(k, t),
+  shy: (k, t) => (Number.isFinite(v(D.DY, k, t)) || Number.isFinite(v(D.BBY, k, t)) ? (v(D.DY, k, t) || 0) + (v(D.BBY, k, t) || 0) : NaN),
+  r12: (k, t) => ret(k, t, 12, 0),
 };
-const PARTS = { value: ['ep', 'bp', 'dy'], growth: ['epsg', 'bpsg'], quality: ['roe'], safety: ['lowdebt', 'lowvol'], momentum: ['m3', 'm6', 'm12'], dividend: ['dy'] };
+const PARTS = {
+  value: ['ep', 'bp', 'dy', 'sp', 'eyy', 'grah', 'lpeg'],   // PER·PBR·배당·PSR(피셔)·이익수익률(그린블랫)·그레이엄·PEG(린치)
+  growth: ['epsg', 'bpsg'],
+  quality: ['roe', 'roc', 'gpa', 'fs'],                      // ROE·자본수익률(그린블랫)·GP/A(노비마크스)·F-스코어(피오트로스키)
+  safety: ['lowdebt', 'lowvol', 'zz'],                       // 부채·변동성·Z-스코어(알트만)
+  momentum: ['m3', 'm6', 'm12', 'trend'],                    // 기간 수익률·트렌드 템플릿(미너비니)
+  dividend: ['dy', 'shy'],                                   // 배당·주주수익률(메브 페이버)
+};
 
 // 백분위: 같은 그룹(업종 비교 시) 안에서 순위 → 0~100
 function pctRank(keys, f, groupOf) {
@@ -60,6 +88,7 @@ export function factorScores(t, bySector = false) {
       const xs = ps.map(p => part[p][k]).filter(Number.isFinite);
       s[f] = xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : NaN;
     }
+    s.rs = Number.isFinite(part.r12[k]) ? Math.max(1, Math.min(99, Math.round(part.r12[k]))) : NaN; // RS 레이팅(오닐) 1~99
     out[k] = s;
   }
   if (cache.size > 600) cache.clear();

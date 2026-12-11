@@ -157,7 +157,9 @@ def corp_codes() -> dict[str, str]:
 
 def parse_multi(rows: list[dict]) -> dict[str, dict[str, float]]:
     """fnlttMultiAcnt 응답 → {corp_code: {ni, eq, li}}. 연결(CFS) 우선, 없으면 개별(OFS)."""
-    acc = {"ni": ("당기순이익",), "eq": ("자본총계",), "li": ("부채총계",)}
+    acc = {"ni": ("당기순이익",), "eq": ("자본총계",), "li": ("부채총계",), "assets": ("자산총계",),
+           "ca": ("유동자산",), "cl": ("유동부채",), "re": ("이익잉여금",), "sales": ("매출액", "영업수익"),
+           "op": ("영업이익",)}
     out: dict[str, dict] = {}
     for fs in ("OFS", "CFS"):  # CFS가 나중에 덮어써서 우선
         for r in rows:
@@ -167,8 +169,9 @@ def parse_multi(rows: list[dict]) -> dict[str, dict[str, float]]:
             for k, keys in acc.items():
                 if any(name.startswith(x) for x in keys):
                     v = to_num(r.get("thstrm_amount"))
-                    if v == v:
-                        out.setdefault(r["corp_code"], {}).setdefault(fs, {})[k] = v
+                    dst = out.setdefault(r["corp_code"], {}).setdefault(fs, {})
+                    if v == v and k not in dst:  # 같은 이름이 여러 줄이면 첫 줄
+                        dst[k] = v
     return {c: (d.get("CFS") or d.get("OFS")) for c, d in out.items()}
 
 
@@ -217,7 +220,8 @@ def main() -> int:
     DIAG["corp_codes"] = len(cmap)
     codes = {c: cmap[c] for c, _, _ in uni if c in cmap}
     cache = json.loads(CACHE.read_text()) if CACHE.exists() else {}
-    fund = cache.setdefault("fund", {})      # corp → year → {ni, eq, li}  (빈 dict = 조회했지만 없음)
+    cache.pop("fund", None)  # 옛 형식(순이익·자본·부채만)은 버리고 확장 항목으로 다시 받음
+    fund = cache.setdefault("fund2", {})     # corp → year → {ni, eq, li, assets, ca, cl, re, sales, op}
     shares = cache.setdefault("shares", {})  # corp → year → 주식수 또는 None
     years = list(range(FIRST_FUND_YEAR, today.year))
 
@@ -262,16 +266,17 @@ def main() -> int:
     DIAG["shares_missing"] = missing
     DIAG["budget_hit"] = budget_hit
 
-    ni = {c: [] for c in codes}; eq = {c: [] for c in codes}; li = {c: [] for c in codes}; sh = {c: [] for c in codes}
+    ACC = ("ni", "eq", "li", "assets", "ca", "cl", "re", "sales", "op")
+    ser = {c: {a: [] for a in ACC + ("sh",)} for c in codes}
     for c, cp in codes.items():
         for y in years:
             d, end = fund.get(cp, {}).get(str(y), {}), f"{y}-12-31"
-            if "ni" in d: ni[c].append((avail(y), end, d["ni"]))
-            if "eq" in d: eq[c].append((avail(y), end, d["eq"]))
-            if "li" in d: li[c].append((avail(y), end, d["li"]))
+            for a in ACC:
+                if a in d:
+                    ser[c][a].append((avail(y), end, d[a]))
             v = shares.get(cp, {}).get(str(y))
             if v:
-                sh[c].append((avail(y), end, v))
+                ser[c]["sh"].append((avail(y), end, v))
 
     stocks = {}
     for c, name, mkt in uni:
@@ -284,8 +289,10 @@ def main() -> int:
             continue
         f = None
         if c in codes:
-            f = fd.metrics(sorted(ni[c]), sorted(eq[c]), sorted(li[c]), sorted(sh[c]), months, raw,
-                           splits=fd.split_events(daily[t]))
+            x = ser[c]
+            f = fd.metrics(sorted(x["ni"]), sorted(x["eq"]), sorted(x["li"]), sorted(x["sh"]), months, raw,
+                           splits=fd.split_events(daily[t]),
+                           ext={a: sorted(x[a]) for a in ("assets", "ca", "cl", "re", "sales", "op")})
         else:
             f = {k: [None] * len(months) for k in fd.FIELDS}
         f["dy"] = fd.monthly_dy(daily[t], months)

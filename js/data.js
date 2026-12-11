@@ -17,7 +17,7 @@ function reset(market) {
   for (const k of Object.keys(D)) delete D[k];
   D.VER = ++VER; // 데이터가 바뀌었음을 점수 캐시 등에 알림
   Object.assign(D, { market, source: 'sample', updated: null, dates: [], N: 0, P: {}, R: {}, ETF: [], SK: [], NAME: {}, SECTOR: {}, IDX: {},
-    PER: {}, PBR: {}, CAP: {}, ROE: {}, BPS: {}, EPS: {}, DEBT: {}, DY: {} }, MARKETS[market] || MARKETS.us);
+    PER: {}, PBR: {}, CAP: {}, ROE: {}, BPS: {}, EPS: {}, DEBT: {}, DY: {}, PSR: {}, EY: {}, ROC: {}, GPA: {}, FS: {}, Z: {}, BBY: {} }, MARKETS[market] || MARKETS.us);
   loaded.clear();
 }
 
@@ -33,7 +33,8 @@ function finish() {
   for (const k of D.ETF) D.NAME[k] = D.NAME[k] || ETF_NAMES[k] || k;
 }
 
-const FKEY = { per: 'PER', pbr: 'PBR', cap: 'CAP', roe: 'ROE', bps: 'BPS', eps: 'EPS', debt: 'DEBT', dy: 'DY' };
+const FKEY = { per: 'PER', pbr: 'PBR', cap: 'CAP', roe: 'ROE', bps: 'BPS', eps: 'EPS', debt: 'DEBT', dy: 'DY',
+  psr: 'PSR', ey: 'EY', roc: 'ROC', gpa: 'GPA', fs: 'FS', z: 'Z', bby: 'BBY' };
 let BASE = 'data/us/';
 const loaded = new Set();
 reset('us');
@@ -101,7 +102,10 @@ function useSample() {
       if (t > 0) R[k][t] = Math.max(-.6, b * mk[t] + .004 * v - .0022 * sz + .065 * gs());
       v = .97 * v + .24 * gs();
       D.PER[k][t] = Math.exp(2.7 - .35 * v + .15 * gs()); D.PBR[k][t] = Math.exp(.5 - .35 * v + .15 * gs());
-      D.ROE[k][t] = 100 * D.PBR[k][t] / D.PER[k][t] + 2 * q; D.DY[k][t] = Math.max(0, dy0 + .3 * v); D.DEBT[k][t] = Math.max(5, lev * (1 + .1 * gs()));
+      D.ROE[k][t] = 100 * D.PBR[k][t] / D.PER[k][t] + 2 * q; D.DY[k][t] = Math.max(0, dy0 + .3 * v);
+      for (const f of ['PSR', 'EY', 'ROC', 'GPA', 'FS', 'Z', 'BBY']) D[f][k] ||= [];
+      D.PSR[k][t] = Math.exp(.3 - .3 * v + .2 * gs()); D.EY[k][t] = 100 / D.PER[k][t] * 1.3; D.ROC[k][t] = D.ROE[k][t] * 1.2;
+      D.GPA[k][t] = 25 + 8 * q; D.FS[k][t] = Math.max(0, Math.min(9, Math.round(5 + 1.5 * q + gs()))); D.Z[k][t] = 2.5 + q - lev / 100; D.BBY[k][t] = Math.max(0, 1 + gs()); D.DEBT[k][t] = Math.max(5, lev * (1 + .1 * gs()));
     }
     D.P[k] = [100]; for (let t = 1; t < N; t++) D.P[k][t] = D.P[k][t - 1] * (1 + R[k][t]);
     for (let t = 0; t < N; t++) {
