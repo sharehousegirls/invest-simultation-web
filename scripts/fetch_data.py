@@ -52,27 +52,52 @@ def download_prices(tickers: list[str]) -> dict[str, pd.DataFrame]:
     """티커별 일간 DataFrame(Adj Close, Close, Stock Splits)을 돌려준다."""
     import yfinance as yf
 
-    out: dict[str, pd.DataFrame] = {}
-    for i in range(0, len(tickers), 20):
-        chunk = tickers[i:i + 20]
-        for attempt in range(3):
-            try:
-                df = yf.download(chunk, start=DOWNLOAD_START, auto_adjust=False, actions=True,
-                                 progress=False, threads=True, group_by="ticker")
-                break
-            except Exception as e:  # 네트워크 오류 재시도
-                print(f"  download retry {attempt + 1}: {e}", file=sys.stderr)
-                time.sleep(5 * (attempt + 1))
-        else:
-            continue
+    # 여러 스레드가 yfinance 내부 캐시(sqlite)를 동시에 쓰면 'database is locked'가 나므로
+    # 캐시를 임시 폴더로 옮기고 스레드 없이 받는다. 실패한 종목은 하나씩 다시 받는다.
+    try:
+        import tempfile
+        yf.set_tz_cache_location(tempfile.mkdtemp(prefix="yf-cache-"))
+    except Exception:
+        pass
+
+    def grab(chunk: list[str]) -> dict[str, pd.DataFrame]:
+        got: dict[str, pd.DataFrame] = {}
+        try:
+            df = yf.download(chunk, start=DOWNLOAD_START, auto_adjust=False, actions=True,
+                             progress=False, threads=False, group_by="ticker")
+        except Exception as e:
+            print(f"  download error {chunk[:3]}...: {e}", file=sys.stderr)
+            return got
+        if df is None or df.empty:
+            return got
         for t in chunk:
             try:
                 sub = df[t] if isinstance(df.columns, pd.MultiIndex) else df
+                if "Stock Splits" not in sub:
+                    sub = sub.assign(**{"Stock Splits": 0.0})
                 sub = sub[["Adj Close", "Close", "Stock Splits"]].dropna(subset=["Adj Close", "Close"])
                 if len(sub):
-                    out[t] = sub
+                    got[t] = sub
             except KeyError:
-                print(f"  no price data: {t}", file=sys.stderr)
+                pass
+        return got
+
+    out: dict[str, pd.DataFrame] = {}
+    for i in range(0, len(tickers), 20):
+        out.update(grab(tickers[i:i + 20]))
+        time.sleep(1)
+    for attempt in range(3):
+        missing = [t for t in tickers if t not in out]
+        if not missing:
+            break
+        print(f"  retry {attempt + 1}: {missing}", file=sys.stderr)
+        time.sleep(5 * (attempt + 1))
+        for t in missing:
+            out.update(grab([t]))
+            time.sleep(1)
+    for t in tickers:
+        if t not in out:
+            print(f"  no price data: {t}", file=sys.stderr)
     return out
 
 
