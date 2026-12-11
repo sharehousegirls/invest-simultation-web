@@ -166,7 +166,75 @@ export function rankAt(t, cfg) {
     for (const f of FACTORS) { const m = cfg.min?.[f.k]; if (m !== '' && m != null && Number.isFinite(+m) && !(s[f.k] >= +m)) { ok = false; break; } }
     if (!ok) continue;
     const c = composite(s, cfg.w);
-    if (Number.isFinite(c)) rows.push([k, c, s]);
+    if (!Number.isFinite(c)) continue;
+    if (cfg.flt && !passFilters(k, t, { ...s, c }, cfg.flt)) continue;
+    rows.push([k, c, s]);
   }
   return rows.sort((a, b) => b[1] - a[1]);
+}
+
+// ---------- 종목 필터 (점수판·점수 조합 전략 공통) ----------
+// 각 필터: 값 함수와 고를 수 있는 구간 [이름, 최소, 최대]
+const avg = a => a.reduce((x, y) => x + y, 0) / a.length;
+function smaP(k, t, n) { const P = D.P[k]; let s = 0; for (let i = t - n + 1; i <= t; i++) { if (!(P[i] > 0)) return NaN; s += P[i]; } return s / n; }
+// 베타: 최근 36개월 월수익률로 비교 기준(미국 SPY, 한국 KODEX 200) 대비 민감도
+export function beta(k, t) {
+  const b = D.DEF, xs = [], ys = [];
+  for (let i = t - 35; i <= t; i++) { const x = D.R[b]?.[i], y = D.R[k]?.[i]; if (i > 0 && Number.isFinite(x) && Number.isFinite(y)) { xs.push(x); ys.push(y); } }
+  if (xs.length < 24) return NaN;
+  const mx = avg(xs), my = avg(ys); let c = 0, vx = 0;
+  xs.forEach((x, i) => { c += (x - mx) * (ys[i] - my); vx += (x - mx) ** 2; });
+  return vx ? c / vx : NaN;
+}
+// 계절성: 다음 달(보유할 달)과 같은 달의 과거 평균 수익률(%)
+export function season(k, t) {
+  const m = D.dates[t + 1]?.[1] ?? (D.dates[t][1] % 12) + 1, r = [];
+  for (let i = 1; i <= t; i++) if (D.dates[i][1] === m && Number.isFinite(D.R[k][i])) r.push(D.R[k][i]);
+  return r.length >= 3 ? avg(r) * 100 : NaN;
+}
+// 업종 모멘텀: 같은 업종 종목들의 6개월 평균 수익률을 업종끼리 비교한 점수(0~100)
+const secCache = new Map();
+export function sectorMom(k, t) {
+  const key = `${D.VER}|${t}`;
+  if (!secCache.has(key)) {
+    const g = {};
+    for (const s of D.SK) { const sec = D.SECTOR[s]; const r = t >= 6 && D.P[s][t - 6] > 0 && D.P[s][t] > 0 ? D.P[s][t] / D.P[s][t - 6] - 1 : NaN; if (sec && Number.isFinite(r)) (g[sec] ||= []).push(r); }
+    const arr = Object.entries(g).filter(([, a]) => a.length >= 3).map(([sec, a]) => [sec, avg(a)]).sort((a, b) => a[1] - b[1]);
+    const sc = {}; arr.forEach(([sec], i) => (sc[sec] = arr.length > 1 ? i / (arr.length - 1) * 100 : 50));
+    if (secCache.size > 300) secCache.clear(); secCache.set(key, sc);
+  }
+  return secCache.get(key)[D.SECTOR[k]] ?? NaN;
+}
+const SC = f => (k, t, s) => s?.[f];
+const minOpts = [['30점 이상', 30, 1e9], ['50점 이상', 50, 1e9], ['70점 이상', 70, 1e9], ['90점 이상', 90, 1e9], ['30점 미만', -1e9, 30]];
+export const FILTERS = [
+  { k: 'sector', l: '업종', us: true, sel: true },
+  { k: 'c', l: '종합점수', f: (k, t, s) => s?.c, o: minOpts },
+  { k: 'value', l: '가치점수', f: SC('value'), o: minOpts },
+  { k: 'growth', l: '성장점수', f: SC('growth'), o: minOpts },
+  { k: 'quality', l: '수익성점수', f: SC('quality'), o: minOpts },
+  { k: 'safety', l: '안정성점수', f: SC('safety'), o: minOpts },
+  { k: 'momentum', l: '모멘텀점수', f: SC('momentum'), o: minOpts },
+  { k: 'dividend', l: '배당점수', f: SC('dividend'), o: minOpts },
+  { k: 'secmom', l: '업종 모멘텀', us: true, f: (k, t) => sectorMom(k, t), o: [['상위 30% 업종', 70, 1e9], ['중간 업종', 30, 70], ['하위 30% 업종', -1e9, 30]] },
+  { k: 'r1', l: '1개월 수익률', f: (k, t) => (D.P[k][t - 1] > 0 ? (D.P[k][t] / D.P[k][t - 1] - 1) * 100 : NaN), o: [['-10% 이하', -1e9, -10], ['-10~0%', -10, 0], ['0~10%', 0, 10], ['10% 이상', 10, 1e9]] },
+  { k: 'env', l: '이동평균 대비', f: (k, t) => (D.P[k][t] / smaP(k, t, 10) - 1) * 100, o: [['10% 이상 아래', -1e9, -10], ['조금 아래(0~-10%)', -10, 0], ['조금 위(0~10%)', 0, 10], ['10% 이상 위', 10, 1e9]] },
+  { k: 'longpos', l: '3년 가격대 위치', f: (k, t) => { if (t < 35) return NaN; let lo = Infinity, hi = 0; for (let i = t - 35; i <= t; i++) { const p = D.P[k][i]; if (!(p > 0)) return NaN; lo = Math.min(lo, p); hi = Math.max(hi, p); } return hi > lo ? (D.P[k][t] - lo) / (hi - lo) * 100 : NaN; }, o: [['바닥권(0~30%)', -1, 30], ['중간(30~70%)', 30, 70], ['꼭대기권(70~100%)', 70, 101]] },
+  { k: 'season', l: '다음 달 계절성', f: (k, t) => season(k, t), o: [['과거 평균 플러스', 0, 1e9], ['과거 평균 +2% 이상', 2, 1e9], ['과거 평균 마이너스', -1e9, 0]] },
+  { k: 'dy', l: '배당수익률', f: (k, t) => D.DY[k]?.[t], o: [['배당 없음', -1, .001], ['1% 이상', 1, 1e9], ['3% 이상', 3, 1e9], ['5% 이상', 5, 1e9]] },
+  { k: 'payout', l: '배당성향', f: (k, t) => { const y = D.DY[k]?.[t], p = D.PER[k]?.[t]; return y >= 0 && p > 0 ? y * p : NaN; }, o: [['30% 이하', -1, 30], ['30~60%', 30, 60], ['60% 이상', 60, 1e9]] },
+  { k: 'beta', l: '베타', f: (k, t) => beta(k, t), o: [['0.8 미만(덜 출렁임)', -1e9, .8], ['0.8~1.2(시장과 비슷)', .8, 1.2], ['1.2 초과(더 출렁임)', 1.2, 1e9]] },
+  { k: 'cap', l: '시가총액', f: (k, t) => capRank(t)[k] * 100, o: [['상위 10%', -1, 10], ['상위 30%', -1, 30], ['중간 30~70%', 30, 70], ['하위 30%', 70, 101]] },
+];
+// flt: {필터키: 구간 번호 또는 업종 이름}
+export function passFilters(k, t, s, flt) {
+  for (const F of FILTERS) {
+    const sel = flt?.[F.k]; if (sel === '' || sel == null) continue;
+    if (F.us && D.market !== 'us') continue;
+    if (F.sel) { if (D.SECTOR[k] !== sel) return false; continue; }
+    const o = F.o[+sel]; if (!o) continue;
+    const x = F.f(k, t, s);
+    if (!Number.isFinite(x) || x < o[1] || x > o[2]) return false;
+  }
+  return true;
 }

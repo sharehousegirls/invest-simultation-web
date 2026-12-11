@@ -1,7 +1,7 @@
 import { D, loadData, ensureFields } from './data.js';
 import { run, stats } from './engine.js';
 import { STRATEGIES as ST, customStrategy, SECTORS } from './strategies.js';
-import { FACTORS, SCORE_FIELDS, factorScores, rankAt, composite, peg, graham, trend, pegy, acqMult, high52, grahamDef, buffett } from './scores.js';
+import { FACTORS, SCORE_FIELDS, factorScores, rankAt, composite, peg, graham, trend, pegy, acqMult, high52, grahamDef, buffett, FILTERS } from './scores.js';
 
 // 점수 조합 전략 설정(기본값)
 const MULTI0 = { w: { value: 1, growth: 1, quality: 1, safety: 1, momentum: 1, dividend: 0 }, min: {}, bySector: false, capPct: '', n: 10, wt: 'eq', reb: 1 };
@@ -131,7 +131,7 @@ function build(over = {}) {
   }
   const s = strat(), p = {};
   if (s.custom) {
-    const c = { ...multiCfg(), ...over };
+    const c = { ...multiCfg(), ...over, flt: { ...(vals.flt || {}) } };
     c.n = +c.n; c.reb = +c.reb; c.bySector = !!c.bySector;
     const [allow, ut] = univAllow(), tag = ut + ` · ${c.n}종목`;
     return { name: s.name + tag, reb: c.reb, needs: s.needs, cfg: c,
@@ -314,6 +314,45 @@ function robust(me, s, e, fee, bm, eq, beq) {
   $('robust').innerHTML = out.join('');
 }
 
+// 종목 필터 바: 점수판과 점수 조합 전략에 함께 적용, 내 필터 저장
+const loadSaved = () => { try { return JSON.parse(localStorage.getItem('qlab-filters') || '{}'); } catch (e) { return {}; } };
+function renderFilters() {
+  const f = vals.flt || {}, saved = loadSaved(), names = Object.keys(saved);
+  const chip = F => {
+    if (F.us && D.market !== 'us') return '';
+    const opts = F.sel ? SECTORS.filter(([v]) => D.SK.some(k => D.SECTOR[k] === v)).map(([v, l]) => [v, l]) : F.o.map((o, i) => [i, o[0]]);
+    const on = f[F.k] !== '' && f[F.k] != null;
+    return `<label class="chip${on ? ' on' : ''}"><span>${F.l}</span><select data-flt="${F.k}"><option value="">전체</option>${opts.map(([v, l]) => `<option value="${v}"${String(f[F.k]) === String(v) ? ' selected' : ''}>${l}</option>`).join('')}</select></label>`;
+  };
+  const n = Object.values(f).filter(x => x !== '' && x != null).length;
+  $('fbar').innerHTML = `<div class="chips">${FILTERS.map(chip).join('')}</div>
+    <div class="fact">${n ? `<button type="button" class="linkbtn" data-fa="reset">필터 ${n}개 모두 풀기</button>` : ''}
+      <span class="fsave"><input id="fname" type="text" maxlength="20" placeholder="내 필터 이름" aria-label="저장할 필터 이름"><button type="button" class="btn" data-fa="save"${n ? '' : ' disabled'}>필터 저장</button></span>
+      ${names.length ? `<label class="chip mine"><span>내 필터</span><select data-fa="load"><option value="">불러오기</option>${names.map(x => `<option>${esc(x)}</option>`).join('')}</select></label><button type="button" class="linkbtn" data-fa="del" title="고른 내 필터 지우기">지우기</button>` : ''}</div>`;
+}
+function bindFilters() {
+  $('fbar').addEventListener('change', e => {
+    const t = e.target;
+    if (t.dataset.flt) { (vals.flt ||= {})[t.dataset.flt] = t.value; renderFilters(); compute(); }
+    if (t.dataset.fa === 'load' && t.value) { const s = loadSaved()[t.value]; if (s) { vals.flt = { ...s }; renderFilters(); compute(); } }
+  });
+  $('fbar').addEventListener('click', e => {
+    const a = e.target.closest('[data-fa]')?.dataset.fa;
+    if (a === 'reset') { vals.flt = {}; renderFilters(); compute(); }
+    if (a === 'save') {
+      const name = ($('fname').value || '').trim() || `내 필터 ${Object.keys(loadSaved()).length + 1}`;
+      const all = loadSaved(); all[name] = { ...(vals.flt || {}) };
+      try { localStorage.setItem('qlab-filters', JSON.stringify(all)); } catch (err) { /* 저장 불가 */ }
+      renderFilters(); $('fnote').textContent = `‘${name}’으로 저장했어요. 이 브라우저에만 저장돼요.`;
+    }
+    if (a === 'del') {
+      const sel = $('fbar').querySelector('[data-fa=load]'); const all = loadSaved();
+      if (sel && sel.value && all[sel.value]) { delete all[sel.value]; try { localStorage.setItem('qlab-filters', JSON.stringify(all)); } catch (err) { /* */ } renderFilters(); $('fnote').textContent = '내 필터를 지웠어요.'; }
+      else $('fnote').textContent = '지울 내 필터를 먼저 고르세요.';
+    }
+  });
+}
+
 // 종목 점수판: 마지막 달 기준 점수 표
 let boardSort = 'c', boardMore = 50, boardCols = 'core';
 const fx = (x, d) => (Number.isFinite(x) ? x.toFixed(d) : '–');
@@ -334,7 +373,7 @@ async function board(me, e, my) {
   if (!D.SK.length) { box.innerHTML = '<p class="small">종목 데이터가 없어요.</p>'; return; }
   await ensureFields(SCORE_FIELDS);
   if (my !== seq) return;
-  const cfg = me.cfg || { ...MULTI0, min: {} };
+  const cfg = me.cfg || { ...MULTI0, min: {}, flt: { ...(vals.flt || {}) } };
   const rows = rankAt(e, cfg);
   const total = Object.keys(factorScores(e, cfg.bySector)).length;
   const held = new Set(Object.keys(lastHold || {}));
@@ -496,13 +535,13 @@ async function switchMarket(m) {
   try { localStorage.setItem('qlab-mkt', D.market); } catch (e) { /* 무시 */ }
   pins = [];
   if (D.market === 'kr' && cat === 'alloc') cat = 'factor';
-  setupSource(); setupYears(); renderCtl(); compute();
+  setupSource(); setupYears(); renderCtl(); renderFilters(); compute();
 }
 
 (async () => {
   let m = 'us'; try { m = localStorage.getItem('qlab-mkt') || 'us'; } catch (e) { /* 무시 */ }
   if (!ST[cat] && cat !== 'custom') cat = 'alloc';
-  bind(); wzBind();
+  bind(); wzBind(); bindFilters();
   $('mkt').onclick = e => { const b = e.target.closest('button'); if (b && b.dataset.m !== D.market) switchMarket(b.dataset.m); };
   await switchMarket(m);
   let seen = false; try { seen = !!localStorage.getItem('qlab-wiz'); localStorage.setItem('qlab-wiz', '1'); } catch (e) { /* 무시 */ }
