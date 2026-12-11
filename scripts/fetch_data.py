@@ -181,10 +181,7 @@ def month_end(ym: str) -> str:
 
 
 def fundamentals(facts: dict, months: list[str], raw: pd.Series) -> dict[str, list]:
-    """월별 재무 지표.
-    per: 시가총액/연간 순이익, pbr: 시가총액/자본, roe: 연간 순이익/자본(%),
-    bps·eps: 주당 순자산·주당 순이익(달러), debt: 부채/자본(%), cap: 시가총액(십억달러)
-    """
+    """SEC companyfacts → 월별 재무 지표"""
     ni = annual_values(facts, ["NetIncomeLoss", "NetIncomeLossAvailableToCommonStockholdersBasic", "ProfitLoss",
                                "NetIncomeLossAttributableToParent", "IncomeLossFromContinuingOperations"])
     eq = instant_values(facts, ["StockholdersEquity", "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest"])
@@ -193,7 +190,14 @@ def fundamentals(facts: dict, months: list[str], raw: pd.Series) -> dict[str, li
         tot = dict((e, (f, v)) for f, e, v in instant_values(facts, ["LiabilitiesAndStockholdersEquity"]))
         eqd = dict((e, v) for f, e, v in eq)
         li = sorted((f, e, v - eqd[e]) for e, (f, v) in tot.items() if e in eqd)
-    sh = shares_values(facts)
+    return metrics(ni, eq, li, shares_values(facts), months, raw)
+
+
+def metrics(ni, eq, li, sh, months: list[str], raw: pd.Series, cap_unit: float = 1e9) -> dict[str, list]:
+    """공시 시계열[(공시일, 기간말, 값)] → 월별 지표.
+    per: 시가총액/연간 순이익, pbr: 시가총액/자본, roe: 순이익/자본(%),
+    bps·eps: 주당 순자산·주당 순이익, debt: 부채/자본(%), cap: 시가총액(cap_unit 단위)
+    """
     out: dict[str, list] = {k: [] for k in ("per", "pbr", "roe", "bps", "eps", "debt", "cap")}
     ok = lambda v: v == v  # NaN 아님
     for ym in months:
@@ -201,7 +205,7 @@ def fundamentals(facts: dict, months: list[str], raw: pd.Series) -> dict[str, li
         px = raw.get(ym, math.nan)
         s, n, e, l = asof(sh, d), asof(ni, d), asof(eq, d), asof(li, d)
         mc = px * s if ok(px) and ok(s) else math.nan
-        out["cap"].append(mc / 1e9 if ok(mc) else None)
+        out["cap"].append(mc / cap_unit if ok(mc) else None)
         per = mc / n if ok(mc) and ok(n) and n > 0 else None
         pbr = mc / e if ok(mc) and ok(e) and e > 0 else None
         # 주식수 단위 오류 등으로 생긴 비정상 값은 버린다
@@ -272,12 +276,13 @@ def sp500_universe() -> list[tuple[str, str, str]]:
     return [tuple(l.split(",")[:3]) for l in lines if l.strip()]
 
 
-def write_split(months: list[str], etf_px: dict[str, pd.Series], stocks: dict[str, dict], meta: dict) -> None:
-    """data/us/meta.json(날짜·ETF·종목 목록) + px.json + 재무 필드별 파일로 나눠 쓴다."""
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
-    dump = lambda name, obj: (OUT_DIR / name).write_text(json.dumps(obj, ensure_ascii=False, separators=(",", ":")))
+def write_split(months: list[str], etf_px: dict[str, pd.Series], stocks: dict[str, dict], meta: dict,
+                out_dir: Path = OUT_DIR, anames: dict | None = None) -> None:
+    """meta.json(날짜·자산·종목 목록) + px.json + 재무 필드별 파일로 나눠 쓴다."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    dump = lambda name, obj: (out_dir / name).write_text(json.dumps(obj, ensure_ascii=False, separators=(",", ":")))
     dump("meta.json", {
-        "updated": dt.date.today().isoformat(), "meta": meta, "dates": months,
+        "updated": dt.date.today().isoformat(), "meta": meta, "dates": months, "anames": anames or {},
         "assets": {k: [rnd(s.get(m), 4) for m in months] for k, s in etf_px.items()},
         "stocks": {t: {"n": x["n"], "s": x["s"]} for t, x in stocks.items()},
         "fields": list(FIELDS),
@@ -285,7 +290,7 @@ def write_split(months: list[str], etf_px: dict[str, pd.Series], stocks: dict[st
     dump("px.json", {t: x["px"] for t, x in stocks.items()})
     for f in FIELDS:
         dump(f"{f}.json", {t: x[f] for t, x in stocks.items() if any(v is not None for v in x[f])})
-    for p in sorted(OUT_DIR.iterdir()):
+    for p in sorted(out_dir.iterdir()):
         print(f"  {p.name}: {p.stat().st_size / 1e6:.2f} MB")
 
 

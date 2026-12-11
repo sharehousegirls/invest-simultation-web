@@ -43,4 +43,4 @@ jobs:
           git add data/us data/universe_us.csv
           if git diff --cached --quiet; then echo "no changes"; exit 0; fi
           git commit -m "data: 월간 시세·재무 데이터 갱신 ($(date -u +%Y-%m-%d))"
-          git push
+          for i in 1 2 3; do git pull --rebase -q && git push && break; sleep 5; done

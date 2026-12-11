@@ -1,0 +1,45 @@
+name: Update data KR
+
+on:
+  schedule:
+    - cron: "53 21 2 * *"   # 매월 3일 06:53 (한국시간)
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "scripts/fetch_kr.py"
+      - ".github/workflows/update-data-kr.yml"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-data-kr
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: scripts/requirements.txt
+      - run: pip install -r scripts/requirements.txt
+      - name: Test transforms
+        run: python tests/test_kr.py
+      - name: Fetch Korean data
+        env:
+          DART_API_KEY: ${{ secrets.DART_API_KEY }}
+        run: python scripts/fetch_kr.py
+      - name: Commit data
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/kr data/universe_kr.csv 2>/dev/null || true
+          if git diff --cached --quiet; then echo "no changes"; exit 0; fi
+          git commit -m "data: 한국 시세·재무 데이터 갱신 ($(date -u +%Y-%m-%d))"
+          for i in 1 2 3; do git pull --rebase -q && git push && break; sleep 5; done
