@@ -1,4 +1,4 @@
-import { D, loadData } from './data.js';
+import { D, loadData, ensureFields } from './data.js';
 import { run, stats } from './engine.js';
 import { STRATEGIES as ST, customStrategy } from './strategies.js';
 
@@ -32,10 +32,10 @@ function setupSource() {
   $('badge').textContent = real ? '실제 데이터' : '샘플 데이터';
   $('badge').className = 'badge' + (real ? ' real' : '');
   $('srcline').textContent = real
-    ? `실제 데이터 · ETF ${D.ETF.length}종, 미국 대형주 ${D.SK.length}종 · ${ly}년 ${lm}월말까지 · ${D.updated || ''} 갱신`
+    ? `실제 데이터 · ETF ${D.ETF.length}종, S&P 500 종목 ${D.SK.length}개 · ${ly}년 ${lm}월말까지 · ${D.updated || ''} 갱신`
     : '가상 샘플 데이터 — 실제 데이터가 아직 수집되지 않아, 하락장을 흉내 낸 연습용 시세로 보여주고 있어요.';
   $('srcdetail').textContent = real
-    ? `시세: ${D.meta?.price_source || 'Yahoo Finance'} 배당·분할 반영 수정주가. 재무: ${D.meta?.fundamental_source || 'SEC EDGAR'} 공시값. 종목 유니버스는 현재 S&P 100 구성 종목이라 과거에 상장폐지·편출된 종목이 빠진 생존 편향이 있습니다.`
+    ? `시세: ${D.meta?.price_source || 'Yahoo Finance'} 배당·분할 반영 수정주가. 재무: ${D.meta?.fundamental_source || 'SEC EDGAR'} 공시값. 종목 유니버스는 현재 S&P 500 구성 종목이라 과거에 상장폐지·편출된 종목이 빠진 생존 편향이 있습니다.`
     : '샘플 데이터는 ETF 10종과 가상 종목 40개의 2003–2025년 월간 시세를 브라우저에서 생성한 것입니다.';
 }
 
@@ -54,10 +54,10 @@ function renderCtl() {
     return;
   }
   const s = strat();
-  const noFund = cat === 'factor' && (!D.SK.length || (['per', 'pbr', 'small', 'vm', 'screen', 'roe'].includes(s.id) && !hasFund(s.id)));
+  const noFund = false; // 재무 데이터는 필요할 때 받으므로 받은 뒤 renderWarn()에서 판단
   $('pick').innerHTML = `<label class="f">전략<select id="sel">${ST[cat].map(x => `<option value="${x.id}"${x.id === s.id ? ' selected' : ''}>${x.name}</option>`).join('')}</select></label>
-    <p class="desc">${s.desc}${cat === 'factor' ? ` <span class="small">대상: ${D.source === 'real' ? `미국 대형주 ${D.SK.length}종` : '가상 종목 40개'}</span>` : ''}</p>
-    ${noFund ? '<p class="desc warn">이 전략에 필요한 재무 데이터가 아직 없어 결과가 현금으로 표시됩니다.</p>' : ''}`;
+    <p class="desc">${s.desc}${cat === 'factor' ? ` <span class="small">대상: ${D.source === 'real' ? `S&P 500 종목 ${D.SK.length}개` : '가상 종목 40개'}${D.source === 'real' && (s.needs || []).length ? ' · 재무 지표는 2010년 무렵부터 있어 그 이전 기간은 현금으로 계산됩니다' : ''}</span>` : ''}</p>
+    <p class="desc warn" id="fundwarn"${noFund ? '' : ' hidden'}>이 전략에 필요한 재무 데이터가 아직 없어 결과가 현금으로 표시됩니다.</p>`;
   const v = vals[s.id] || {};
   $('params').innerHTML = s.ps.map(p => {
     const val = v[p.k] ?? p.v;
@@ -67,16 +67,20 @@ function renderCtl() {
     return `<label class="f">${p.l}<input type="number" data-p="${p.k}" value="${shown}" min="${p.min}" max="${p.max}" step="${p.step || 1}" inputmode="decimal"${p.opt ? ' placeholder="제한 없음"' : ''}></label>`;
   }).join('');
 }
+function renderWarn() {
+  const w = document.getElementById('fundwarn'); if (!w) return;
+  const s = strat(); w.hidden = !(cat === 'factor' && (s.needs || []).length && !hasFund(s.id));
+}
 const hasFund = id => {
   const src = id === 'pbr' ? D.PBR : id === 'small' ? D.CAP : id === 'roe' ? D.ROE : D.PER;
-  return D.SK.some(k => (src[k] || []).some(isFinite));
+  return D.SK.some(k => (src[k] || []).some(v => isFinite(v)));
 };
 
 function build() {
   if (cat === 'custom') {
     const u = JSON.parse(JSON.stringify(custom));
     if (!D.P[u.a]) u.a = 'SPY'; if (!D.P[u.alt]) u.alt = 'SHY';
-    return { name: '직접 조립: ' + u.a, reb: 1, wf: () => customStrategy(u) };
+    return { name: '직접 조립: ' + u.a, reb: 1, needs: [], wf: () => customStrategy(u) };
   }
   const s = strat(), p = {};
   s.ps.forEach(q => {
@@ -87,15 +91,18 @@ function build() {
     else p[q.k] = Math.min(q.max ?? 1e9, Math.max(q.min ?? -1e9, +v || q.v));
   });
   if (p.f != null && p.s != null && p.f >= p.s) p.s = p.f + 1;
-  return { name: s.name + (p.a ? ' · ' + p.a : ''), reb: +(p.reb || 1), wf: () => s.fn(p) };
+  return { name: s.name + (p.a ? ' · ' + p.a : ''), reb: +(p.reb || 1), needs: s.needs || [], wf: () => s.fn(p) };
 }
 
-function compute() {
+let seq = 0;
+async function compute() {
+  const my = ++seq, me = build();
+  if (me.needs.length) { $('srcline').dataset.busy = '1'; await ensureFields(me.needs); if (my !== seq) return; renderWarn(); }
   let a = +$('y0').value, b = +$('y1').value;
   if (b <= a) { b = a + 1; const opts = [...$('y1').options].map(o => +o.value); if (!opts.includes(b)) { b = opts.at(-1); } $('y1').value = b; }
   const s = idxDec(a), e = D.dates.reduce((m, d, i) => (d[0] <= b ? i : m), s + 1);
   const fee = Math.max(0, +$('fee').value || 0) / 100, cap = Math.max(1, +$('cap').value || 1000), bm = $('bm').value;
-  const me = build(), r0 = run(me.wf(), s, e, me.reb, fee);
+  const r0 = run(me.wf(), s, e, me.reb, fee);
   const series = [{ name: me.name, eq: r0.eq, col: 'var(--teal)', w: 3 }];
   pins.forEach((p, i) => series.push({ name: p.name, eq: run(p.wf(), s, e, p.reb, fee).eq, col: COL[i], w: 2, pin: i }));
   series.push({ name: '벤치마크 ' + bm, eq: run(() => ({ [bm]: 1 }), s, e, 1, 0).eq, col: 'var(--gray)', w: 2, dash: 1 });

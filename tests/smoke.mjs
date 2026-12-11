@@ -35,6 +35,11 @@ for (let i = 0; i < 30; i++) {
   const px = walk(i % 3 === 0 ? 60 : 0, .001 * (i % 7));
   stocks['T' + i] = { n: 'Test ' + i, px, per: px.map((v, j) => (v == null || j < 14 ? null : 5 + (i * 7 + j) % 30 - (i % 5 === 0 ? 40 : 0))), pbr: px.map(v => (v == null ? null : 1 + i / 10)), cap: px.map(v => (v == null ? null : v * (i + 1))), roe: px.map((v, j) => (v == null || j < 14 ? null : (i * 3 + j) % 35 - 5)), debt: px.map(v => (v == null ? null : 50 + i * 5)), bps: px.map(v => (v == null ? null : v / (1 + i / 10))), eps: px.map(v => (v == null ? null : v / 20)) };
 }
-loadFromObject({ updated: '2026-12-02', dates: months, assets, stocks });
+const F = ['per', 'pbr', 'roe', 'bps', 'eps', 'debt', 'cap'];
+loadFromObject({
+  meta: { updated: '2026-12-02', dates: months, assets, stocks: Object.fromEntries(Object.entries(stocks).map(([k, x]) => [k, { n: x.n, s: '' }])) },
+  px: Object.fromEntries(Object.entries(stocks).map(([k, x]) => [k, x.px])),
+  fields: Object.fromEntries(F.map(f => [f, Object.fromEntries(Object.entries(stocks).map(([k, x]) => [k, x[f]]))])),
+});
 check('real-shaped');
 console.log('smoke ok');

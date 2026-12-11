@@ -61,10 +61,23 @@ def test_fundamentals_point_in_time():
     assert math.isclose(f["debt"][1], 50.0)  # 250억 / 500억
 
 
-def test_build_rounding():
-    s = pd.Series({"2020-01": 1.234567, "2020-02": float("nan")})
-    out = fd.build(["2020-01", "2020-02"], {"SPY": s}, {})
-    assert out["assets"]["SPY"] == [1.2346, None]
+def test_rounding():
+    assert fd.rnd(1.234567, 4) == 1.2346 and fd.rnd(float("nan"), 2) is None and fd.rnd(None, 2) is None
+
+
+def test_merge_tags_and_liabilities_fallback():
+    f = {"facts": {"us-gaap": {
+        "ProfitLoss": {"units": {"USD": [{"start": "2019-01-01", "end": "2019-12-31", "val": 7e9, "form": "10-K", "filed": "2020-02-01"}]}},
+        "NetIncomeLoss": {"units": {"USD": [{"start": "2020-01-01", "end": "2020-12-31", "val": 9e9, "form": "10-K", "filed": "2021-02-01"}]}},
+        "StockholdersEquity": {"units": {"USD": [{"end": "2020-12-31", "val": 40e9, "form": "10-K", "filed": "2021-02-01"}]}},
+        "LiabilitiesAndStockholdersEquity": {"units": {"USD": [{"end": "2020-12-31", "val": 100e9, "form": "10-K", "filed": "2021-02-01"}]}},
+        "WeightedAverageNumberOfDilutedSharesOutstanding": {"units": {"shares": [{"start": "2020-01-01", "end": "2020-12-31", "val": 1e9, "form": "10-K", "filed": "2021-02-01"}]}},
+    }}}
+    ni = fd.annual_values(f, ["NetIncomeLoss", "ProfitLoss"])
+    assert [v for _, _, v in ni] == [7e9, 9e9]  # 두 태그 병합
+    out = fd.fundamentals(f, ["2021-03"], pd.Series({"2021-03": 50.0}))
+    assert math.isclose(out["debt"][0], 150.0)  # (1000억-400억)/400억
+    assert math.isclose(out["per"][0], 50e9 / 9e9)  # 주식수 대안(가중평균) 사용
 
 
 if __name__ == "__main__":

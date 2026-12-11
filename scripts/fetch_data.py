@@ -22,8 +22,9 @@ from pathlib import Path
 import pandas as pd
 
 ROOT = Path(__file__).resolve().parent.parent
-OUT = ROOT / "data" / "market.json"
-UNIVERSE = ROOT / "data" / "universe.txt"
+OUT_DIR = ROOT / "data" / "us"
+UNIVERSE = ROOT / "data" / "universe_us.csv"  # ticker,name,sector (자동 갱신, 실패 시 이 파일 사용)
+FIELDS = {"per": 2, "pbr": 3, "roe": 1, "bps": 2, "eps": 2, "debt": 1, "cap": 2}  # 필드: 소수 자리
 
 ETFS = ["SPY", "QQQ", "EFA", "EEM", "VNQ", "TLT", "IEF", "SHY", "GLD", "DBC"]
 FIRST_MONTH = "2006-12"  # 모든 ETF가 상장된 이후(DBC 2006년 2월 상장)
@@ -114,38 +115,30 @@ def _days(a: str, b: str) -> int:
     return (dt.date.fromisoformat(b) - dt.date.fromisoformat(a)).days
 
 
-def annual_values(facts: dict, tags: list[str], unit: str = "USD") -> list[tuple[str, str, float]]:
-    """10-K 연간(기간 330~400일) 값. 기간 종료일별로 가장 먼저 공시된 값만 남긴다. → [(filed, end, value)]"""
+def _merge(facts: dict, tags: list[str], unit: str, keep) -> list[tuple[str, str, float]]:
+    """여러 태그의 값을 기간 종료일 기준으로 합친다(앞 태그 우선). 종료일별 최초 공시값만 남긴다."""
     gaap = facts.get("facts", {}).get("us-gaap", {})
-    for tag in tags:
-        rows = gaap.get(tag, {}).get("units", {}).get(unit, [])
-        best: dict[str, tuple[str, float]] = {}
-        for r in rows:
-            if not str(r.get("form", "")).startswith("10-K") or "start" not in r:
+    best: dict[str, tuple[int, str, float]] = {}
+    for pri, tag in enumerate(tags):
+        for r in gaap.get(tag, {}).get("units", {}).get(unit, []):
+            if not keep(r):
                 continue
-            if not 330 <= _days(r["start"], r["end"]) <= 400:
-                continue
-            if r["end"] not in best or r["filed"] < best[r["end"]][0]:
-                best[r["end"]] = (r["filed"], float(r["val"]))
-        if best:
-            return sorted((f, e, v) for e, (f, v) in best.items())
-    return []
+            cur = best.get(r["end"])
+            cand = (pri, r["filed"], float(r["val"]))
+            if cur is None or (pri, r["filed"]) < (cur[0], cur[1]):
+                best[r["end"]] = cand
+    return sorted((f, e, v) for e, (_, f, v) in best.items())
+
+
+def annual_values(facts: dict, tags: list[str], unit: str = "USD") -> list[tuple[str, str, float]]:
+    """10-K 연간(기간 330~400일) 값 → [(filed, end, value)]"""
+    return _merge(facts, tags, unit, lambda r: str(r.get("form", "")).startswith("10-K") and "start" in r
+                  and 330 <= _days(r["start"], r["end"]) <= 400)
 
 
 def instant_values(facts: dict, tags: list[str], unit: str = "USD") -> list[tuple[str, str, float]]:
-    """10-K/10-Q 시점값(자본총계 등). 종료일별 최초 공시값. → [(filed, end, value)]"""
-    gaap = facts.get("facts", {}).get("us-gaap", {})
-    for tag in tags:
-        rows = gaap.get(tag, {}).get("units", {}).get(unit, [])
-        best: dict[str, tuple[str, float]] = {}
-        for r in rows:
-            if "start" in r or not str(r.get("form", "")).startswith(("10-K", "10-Q")):
-                continue
-            if r["end"] not in best or r["filed"] < best[r["end"]][0]:
-                best[r["end"]] = (r["filed"], float(r["val"]))
-        if best:
-            return sorted((f, e, v) for e, (f, v) in best.items())
-    return []
+    """10-K/10-Q 시점값(자본총계 등) → [(filed, end, value)]"""
+    return _merge(facts, tags, unit, lambda r: "start" not in r and str(r.get("form", "")).startswith(("10-K", "10-Q")))
 
 
 def shares_values(facts: dict) -> list[tuple[str, str, float]]:
@@ -161,7 +154,12 @@ def shares_values(facts: dict) -> list[tuple[str, str, float]]:
     out = sorted((f, e, v) for f, e, v in by_accn.values() if v > 0)
     if out:
         return out
-    return instant_values(facts, ["CommonStockSharesOutstanding"], "shares")
+    out = instant_values(facts, ["CommonStockSharesOutstanding"], "shares")
+    if out:
+        return out
+    # 마지막 대안: 희석 가중평균 주식수(10-K/10-Q 기간값)
+    return _merge(facts, ["WeightedAverageNumberOfDilutedSharesOutstanding", "WeightedAverageNumberOfSharesOutstandingBasic"], "shares",
+                  lambda r: str(r.get("form", "")).startswith(("10-K", "10-Q")))
 
 
 def asof(series: list[tuple[str, str, float]], day: str) -> float:
@@ -186,9 +184,14 @@ def fundamentals(facts: dict, months: list[str], raw: pd.Series) -> dict[str, li
     per: 시가총액/연간 순이익, pbr: 시가총액/자본, roe: 연간 순이익/자본(%),
     bps·eps: 주당 순자산·주당 순이익(달러), debt: 부채/자본(%), cap: 시가총액(십억달러)
     """
-    ni = annual_values(facts, ["NetIncomeLoss", "ProfitLoss", "NetIncomeLossAvailableToCommonStockholdersBasic"])
+    ni = annual_values(facts, ["NetIncomeLoss", "NetIncomeLossAvailableToCommonStockholdersBasic", "ProfitLoss",
+                               "NetIncomeLossAttributableToParent", "IncomeLossFromContinuingOperations"])
     eq = instant_values(facts, ["StockholdersEquity", "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest"])
     li = instant_values(facts, ["Liabilities"])
+    if not li:  # 부채총계를 따로 공시하지 않는 회사: 부채와자본총계 - 자본
+        tot = dict((e, (f, v)) for f, e, v in instant_values(facts, ["LiabilitiesAndStockholdersEquity"]))
+        eqd = dict((e, v) for f, e, v in eq)
+        li = sorted((f, e, v - eqd[e]) for e, (f, v) in tot.items() if e in eqd)
     sh = shares_values(facts)
     out: dict[str, list] = {k: [] for k in ("per", "pbr", "roe", "bps", "eps", "debt", "cap")}
     ok = lambda v: v == v  # NaN 아님
@@ -242,23 +245,48 @@ def rnd(v, nd):
     return round(float(v), nd)
 
 
-def build(months: list[str], etf_px: dict[str, pd.Series], stocks: dict[str, dict]) -> dict:
-    return {
-        "updated": dt.date.today().isoformat(),
-        "meta": {
-            "price_source": "Yahoo Finance",
-            "fundamental_source": "SEC EDGAR",
-            "universe": "S&P 100 (current constituents)",
-        },
-        "dates": months,
+def sp500_universe() -> list[tuple[str, str, str]]:
+    """위키백과 S&P 500 구성 종목 → [(티커, 이름, 섹터)]. 실패하면 저장된 파일을 쓴다."""
+    import io
+    import requests
+
+    try:
+        html = requests.get("https://en.wikipedia.org/wiki/List_of_S%26P_500_companies",
+                            headers={"User-Agent": SEC_UA}, timeout=30).text
+        tb = pd.read_html(io.StringIO(html), attrs={"id": "constituents"})[0]
+        rows = [(str(r["Symbol"]).replace(".", "-").strip(), str(r["Security"]).strip(), str(r["GICS Sector"]).strip())
+                for _, r in tb.iterrows()]
+        if len(rows) > 400:
+            UNIVERSE.write_text("ticker,name,sector\n" + "\n".join(",".join(x.replace(",", " ") for x in r) for r in rows) + "\n")
+            return rows
+    except Exception as e:
+        print(f"  위키백과 구성 종목 수집 실패, 저장된 목록 사용: {e}", file=sys.stderr)
+    lines = UNIVERSE.read_text().splitlines()[1:]
+    return [tuple(l.split(",")[:3]) for l in lines if l.strip()]
+
+
+def write_split(months: list[str], etf_px: dict[str, pd.Series], stocks: dict[str, dict], meta: dict) -> None:
+    """data/us/meta.json(날짜·ETF·종목 목록) + px.json + 재무 필드별 파일로 나눠 쓴다."""
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    dump = lambda name, obj: (OUT_DIR / name).write_text(json.dumps(obj, ensure_ascii=False, separators=(",", ":")))
+    dump("meta.json", {
+        "updated": dt.date.today().isoformat(), "meta": meta, "dates": months,
         "assets": {k: [rnd(s.get(m), 4) for m in months] for k, s in etf_px.items()},
-        "stocks": stocks,
-    }
+        "stocks": {t: {"n": x["n"], "s": x["s"]} for t, x in stocks.items()},
+        "fields": list(FIELDS),
+    })
+    dump("px.json", {t: x["px"] for t, x in stocks.items()})
+    for f in FIELDS:
+        dump(f"{f}.json", {t: x[f] for t, x in stocks.items() if any(v is not None for v in x[f])})
+    for p in sorted(OUT_DIR.iterdir()):
+        print(f"  {p.name}: {p.stat().st_size / 1e6:.2f} MB")
 
 
 def main() -> int:
     today = dt.date.today()
-    tickers = [l.split(",")[0].strip() for l in UNIVERSE.read_text().splitlines() if l.strip() and not l.startswith("#")]
+    uni = sp500_universe()
+    tickers = [u[0] for u in uni]
+    info = {u[0]: u for u in uni}
     print(f"ETF {len(ETFS)}, stocks {len(tickers)}")
 
     daily = download_prices(ETFS + tickers)
@@ -273,16 +301,12 @@ def main() -> int:
     last = min(s.index.max() for s in etf_m.values())
     months = [m for m in etf_m["SPY"].index if FIRST_MONTH <= m <= last and m < cur]
 
-    names = {}
     tick_map = sec_get("https://www.sec.gov/files/company_tickers.json") or {}
     if not tick_map:
         print("경고: SEC 티커 목록을 받지 못해 재무 데이터 없이 진행합니다", file=sys.stderr)
-    cik = {}
-    for row in tick_map.values():
-        cik[row["ticker"].upper()] = int(row["cik_str"])
-        names[row["ticker"].upper()] = row["title"]
+    cik = {row["ticker"].upper(): int(row["cik_str"]) for row in tick_map.values()}
 
-    stocks = {}
+    stocks, missing = {}, {}
     for t in tickers:
         if t not in daily:
             continue
@@ -290,11 +314,11 @@ def main() -> int:
         px = [rnd(adj.get(m), 4) for m in months]
         if sum(v is not None for v in px) < 13:
             continue
-        fund = {k: [None] * len(months) for k in ("per", "pbr", "roe", "bps", "eps", "debt", "cap")}
-        c = cik.get(t.upper()) or cik.get(t.replace("-", ".").upper())
+        fund = {k: [None] * len(months) for k in FIELDS}
+        c = cik.get(t.upper()) or cik.get(t.replace("-", ".").upper()) or cik.get(t.replace("-", "").upper())
         if c:
             facts = sec_get(f"https://data.sec.gov/api/xbrl/companyfacts/CIK{c:010d}.json")
-            time.sleep(0.15)
+            time.sleep(0.12)
             if facts:
                 try:
                     fund = fundamentals(facts, months, raw)
@@ -302,27 +326,22 @@ def main() -> int:
                     print(f"  fundamentals failed {t}: {e}", file=sys.stderr)
                     if len(SEC_DIAG["errors"]) < 5:
                         SEC_DIAG["errors"].append(f"{t} {type(e).__name__}: {e}"[:200])
-        stocks[t] = {
-            "n": names.get(t.upper(), t).title() if t.upper() in names else t,
-            "px": px,
-            "per": [rnd(v, 2) for v in fund["per"]],
-            "pbr": [rnd(v, 3) for v in fund["pbr"]],
-            "roe": [rnd(v, 1) for v in fund["roe"]],
-            "bps": [rnd(v, 2) for v in fund["bps"]],
-            "eps": [rnd(v, 2) for v in fund["eps"]],
-            "debt": [rnd(v, 1) for v in fund["debt"]],
-            "cap": [rnd(v, 2) for v in fund["cap"]],
-        }
+                if not any(v is not None for v in fund["per"]):
+                    g = facts.get("facts", {}).get("us-gaap", {})
+                    missing[t] = sorted(k for k in g if "NetIncome" in k or "ProfitLoss" in k)[:8]
+        else:
+            missing[t] = ["no CIK"]
+        stocks[t] = {"n": info[t][1], "s": info[t][2], "px": px, **{f: [rnd(v, nd) for v in fund[f]] for f, nd in FIELDS.items()}}
         print(f"  {t}: {sum(v is not None for v in px)} months, PER {sum(v is not None for v in stocks[t]['per'])}")
 
     nf = sum(any(v is not None for v in x["per"]) for x in stocks.values())
     print(f"재무 데이터가 있는 종목: {nf}/{len(stocks)}")
-    data = build(months, etf_m, stocks)
-    data["meta"]["sec_diag"] = {**SEC_DIAG, "tickers_in_map": len(cik), "with_fundamentals": nf,
-                                "ua_from_secret": bool(os.environ.get("SEC_USER_AGENT")), "ua_has_email": "@" in SEC_UA}
-    OUT.parent.mkdir(exist_ok=True)
-    OUT.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")))
-    print(f"wrote {OUT} ({OUT.stat().st_size / 1e6:.2f} MB), {months[0]}..{months[-1]}, {len(stocks)} stocks")
+    meta = {"price_source": "Yahoo Finance", "fundamental_source": "SEC EDGAR",
+            "universe": "S&P 500 (current constituents)",
+            "sec_diag": {**SEC_DIAG, "tickers_in_map": len(cik), "with_fundamentals": nf,
+                         "ua_from_secret": bool(os.environ.get("SEC_USER_AGENT")), "no_per": dict(list(missing.items())[:40])}}
+    write_split(months, etf_m, stocks, meta)
+    print(f"{months[0]}..{months[-1]}, {len(stocks)} stocks")
     return 0
 
 

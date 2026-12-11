@@ -22,12 +22,12 @@ export const STRATEGIES = {
       fn: () => t => { const o = ['SPY', 'EFA', 'EEM', 'VNQ']; return o.every(k => score13612(k, t) > 0) ? { [best(o, score13612, t)]: 1 } : { [best(['TLT', 'IEF', 'SHY'], score13612, t)]: 1 }; } },
   ],
   factor: [
-    { id: 'per', name: '저PER', desc: '이익 대비 주가가 싼(PER이 낮은) 흑자 종목을 골라 같은 비중으로 담습니다.', ps: [pN, pReb(3)], fn: p => t => topN((k, t) => -pos(D.PER[k][t]), t, p.n) },
-    { id: 'pbr', name: '저PBR', desc: '순자산 대비 싸게 거래되는(PBR이 낮은) 종목을 담습니다.', ps: [pN, pReb(3)], fn: p => t => topN((k, t) => -pos(D.PBR[k][t]), t, p.n) },
+    { id: 'per', needs: ['per'], name: '저PER', desc: '이익 대비 주가가 싼(PER이 낮은) 흑자 종목을 골라 같은 비중으로 담습니다.', ps: [pN, pReb(3)], fn: p => t => topN((k, t) => -pos(D.PER[k][t]), t, p.n) },
+    { id: 'pbr', needs: ['pbr'], name: '저PBR', desc: '순자산 대비 싸게 거래되는(PBR이 낮은) 종목을 담습니다.', ps: [pN, pReb(3)], fn: p => t => topN((k, t) => -pos(D.PBR[k][t]), t, p.n) },
     { id: 'mom', name: '모멘텀(12-1)', desc: '최근 1개월을 뺀 지난 12개월 동안 가장 많이 오른 종목을 담습니다.', ps: [pN, pReb(1)], fn: p => t => topN(m121, t, p.n) },
     { id: 'lowvol', name: '저변동성', desc: '지난 12개월 동안 주가 출렁임이 가장 작았던 종목을 담습니다.', ps: [pN, pReb(3)], fn: p => t => topN((k, t) => -vol(k, t, 12), t, p.n) },
-    { id: 'small', name: '소형주', desc: '시가총액이 가장 작은 종목을 담습니다.', ps: [pN, pReb(3)], fn: p => t => topN((k, t) => -D.CAP[k][t], t, p.n) },
-    { id: 'screen', name: '조건 검색(스크리너)', desc: 'PER·PBR·ROE·BPS·EPS·부채비율·시가총액 조건을 모두 만족하는 종목만 남긴 뒤, 정렬 기준 상위 종목을 같은 비중으로 담습니다. 칸을 비우면 그 조건은 쓰지 않습니다.',
+    { id: 'small', needs: ['cap'], name: '소형주', desc: '시가총액이 가장 작은 종목을 담습니다.', ps: [pN, pReb(3)], fn: p => t => topN((k, t) => -D.CAP[k][t], t, p.n) },
+    { id: 'screen', needs: ['per','pbr','roe','bps','eps','debt','cap'], name: '조건 검색(스크리너)', desc: 'PER·PBR·ROE·BPS·EPS·부채비율·시가총액 조건을 모두 만족하는 종목만 남긴 뒤, 정렬 기준 상위 종목을 같은 비중으로 담습니다. 칸을 비우면 그 조건은 쓰지 않습니다.',
       ps: [
         { k: 'perMax', l: 'PER 최대', v: 20, min: 0, max: 500, opt: true }, { k: 'pbrMax', l: 'PBR 최대', v: '', min: 0, max: 100, step: .1, opt: true },
         { k: 'roeMin', l: 'ROE 최소(%)', v: 10, min: -100, max: 200, opt: true }, { k: 'debtMax', l: '부채비율 최대(%)', v: '', min: 0, max: 2000, opt: true },
@@ -42,8 +42,8 @@ export const STRATEGIES = {
         const sc = { roe: k => v(D.ROE, k), per: k => -pos(v(D.PER, k)), pbr: k => -pos(v(D.PBR, k)), mom: k => m121(k, t), cap: k => v(D.CAP, k) }[p.sort] || (k => v(D.ROE, k));
         return topN(k => (pass(k) ? sc(k) : NaN), t, p.n);
       } },
-    { id: 'roe', name: '고ROE(우량주)', desc: '자기자본이익률(ROE)이 가장 높은 종목을 담습니다.', ps: [pN, pReb(3)], fn: p => t => topN((k, t) => D.ROE[k]?.[t], t, p.n) },
-    { id: 'vm', name: '밸류+모멘텀 결합', desc: '저PER 순위와 모멘텀 순위를 더해 합산 순위가 높은 종목을 담습니다.', ps: [pN, pReb(3)],
+    { id: 'roe', needs: ['roe'], name: '고ROE(우량주)', desc: '자기자본이익률(ROE)이 가장 높은 종목을 담습니다.', ps: [pN, pReb(3)], fn: p => t => topN((k, t) => D.ROE[k]?.[t], t, p.n) },
+    { id: 'vm', needs: ['per'], name: '밸류+모멘텀 결합', desc: '저PER 순위와 모멘텀 순위를 더해 합산 순위가 높은 종목을 담습니다.', ps: [pN, pReb(3)],
       fn: p => t => { if (t < 12) return {}; const a = rankOf((k, t) => -pos(D.PER[k][t]), t), b = rankOf(m121, t); return topN(k => (k in a && k in b ? -(a[k] + b[k]) : NaN), t, p.n); } },
   ],
   tech: [

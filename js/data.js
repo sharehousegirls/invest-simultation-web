@@ -23,26 +23,41 @@ function finish() {
   for (const k of D.ETF) D.NAME[k] = D.NAME[k] || ETF_NAMES[k] || k;
 }
 
-function useReal(j) {
+const FKEY = { per: 'PER', pbr: 'PBR', cap: 'CAP', roe: 'ROE', bps: 'BPS', eps: 'EPS', debt: 'DEBT' };
+let BASE = 'data/us/';
+const loaded = new Set();
+
+function useReal(meta, px) {
   D.source = 'real';
-  D.updated = j.updated || null;
-  D.meta = j.meta || {};
-  D.dates = j.dates.map(s => [+s.slice(0, 4), +s.slice(5, 7)]);
-  D.ETF = Object.keys(j.assets).filter(k => ETF_NAMES[k]);
-  for (const k of D.ETF) D.P[k] = j.assets[k].map(num);
-  for (const [k, s] of Object.entries(j.stocks || {})) {
+  D.updated = meta.updated || null;
+  D.meta = meta.meta || {};
+  D.dates = meta.dates.map(s => [+s.slice(0, 4), +s.slice(5, 7)]);
+  D.ETF = Object.keys(meta.assets).filter(k => ETF_NAMES[k]);
+  for (const k of D.ETF) D.P[k] = meta.assets[k].map(num);
+  for (const [k, s] of Object.entries(meta.stocks || {})) {
+    if (!px[k]) continue;
     D.SK.push(k);
     D.NAME[k] = s.n || k;
-    D.P[k] = s.px.map(num);
-    D.PER[k] = (s.per || []).map(num);
-    D.PBR[k] = (s.pbr || []).map(num);
-    D.CAP[k] = (s.cap || []).map(num);
-    D.ROE[k] = (s.roe || []).map(num);
-    D.BPS[k] = (s.bps || []).map(num);
-    D.EPS[k] = (s.eps || []).map(num);
-    D.DEBT[k] = (s.debt || []).map(num);
+    D.SECTOR = D.SECTOR || {}; D.SECTOR[k] = s.s || '';
+    D.P[k] = px[k].map(num);
   }
+  for (const f in FKEY) for (const k of D.SK) D[FKEY[f]][k] = [];
   finish();
+}
+
+// 재무 필드를 필요할 때만 받는다. fields: ['per','roe',...]
+export async function ensureFields(fields) {
+  if (D.source !== 'real') return;
+  const need = fields.filter(f => FKEY[f] && !loaded.has(f));
+  await Promise.all(need.map(async f => {
+    try {
+      const r = await fetch(BASE + f + '.json', { cache: 'no-cache' });
+      if (!r.ok) throw new Error(f);
+      const j = await r.json();
+      for (const k of D.SK) D[FKEY[f]][k] = j[k] ? j[k].map(num) : [];
+      loaded.add(f);
+    } catch (e) { /* 필드 없음: 빈 값 유지 */ }
+  }));
 }
 
 // ---------- 가상 샘플 (실제 데이터가 아직 없을 때) ----------
@@ -85,18 +100,23 @@ function useSample() {
   finish();
 }
 
-export async function loadData() {
+export async function loadData(market = 'us') {
+  BASE = `data/${market}/`;
   try {
-    const r = await fetch('data/market.json', { cache: 'no-cache' });
-    if (!r.ok) throw new Error('no data');
-    const j = await r.json();
-    if (!j.dates?.length || !j.assets) throw new Error('bad data');
-    useReal(j);
+    const get = async n => { const r = await fetch(BASE + n, { cache: 'no-cache' }); if (!r.ok) throw new Error(n); return r.json(); };
+    const [meta, px] = await Promise.all([get('meta.json'), get('px.json')]);
+    if (!meta.dates?.length || !meta.assets) throw new Error('bad data');
+    useReal(meta, px);
   } catch (e) {
     useSample();
   }
   return D;
 }
 
-// 테스트용: 외부에서 JSON 객체를 직접 넣을 때
-export function loadFromObject(j) { if (j) useReal(j); else useSample(); return D; }
+// 테스트용: 분할 파일 내용을 객체로 직접 넣는다. fields: {per: {...}, ...}
+export function loadFromObject(j) {
+  if (!j) { useSample(); return D; }
+  useReal(j.meta, j.px);
+  for (const [f, obj] of Object.entries(j.fields || {})) { for (const k of D.SK) D[FKEY[f]][k] = obj[k] ? obj[k].map(num) : []; loaded.add(f); }
+  return D;
+}
