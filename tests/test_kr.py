@@ -55,6 +55,16 @@ def test_metrics_with_dart_series():
     assert math.isclose(f["eps"][1], 10000.0) and math.isclose(f["cap"][1], 10000.0)  # 십억원 단위: 10조원
 
 
+def test_split_after_report_adjusts_shares():
+    # 2017년 말 주식수 1억주, 2018-05-04 50:1 분할 → 2018-06 시가총액은 분할 후 주가 × 50억주
+    sh = [("2018-04-01", "2017-12-31", 1e8)]
+    ni = [("2018-04-01", "2017-12-31", 1e12)]
+    raw = pd.Series({"2018-04": 2_500_000.0, "2018-06": 50_000.0})
+    f = fd.metrics(ni, [], [], sh, ["2018-04", "2018-06"], raw, splits=[("2018-05-04", 50.0)])
+    assert math.isclose(f["cap"][0], 250000.0) and math.isclose(f["cap"][1], 250000.0)  # 250조원 유지
+    assert math.isclose(f["per"][1], 250.0)
+
+
 if __name__ == "__main__":
     for name, f in list(globals().items()):
         if name.startswith("test_"):

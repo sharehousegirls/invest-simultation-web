@@ -174,13 +174,33 @@ def asof(series: list[tuple[str, str, float]], day: str) -> float:
     return bestv
 
 
+def asof_full(series: list[tuple[str, str, float]], day: str) -> tuple[str, float]:
+    """asof와 같지만 (기간 종료일, 값)을 돌려준다."""
+    bestv, beste = math.nan, ""
+    for filed, end, v in series:
+        if filed > day:
+            break
+        if end >= beste:
+            beste, bestv = end, v
+    return beste, bestv
+
+
+def split_events(daily: pd.DataFrame) -> list[tuple[str, float]]:
+    """일간 데이터의 주식 분할 → [(날짜, 비율)]"""
+    s = daily.get("Stock Splits")
+    if s is None:
+        return []
+    s = s[s.fillna(0) > 0]
+    return [(d.strftime("%Y-%m-%d"), float(v)) for d, v in s.items()]
+
+
 def month_end(ym: str) -> str:
     y, m = int(ym[:4]), int(ym[5:7])
     nxt = dt.date(y + (m == 12), m % 12 + 1, 1)
     return (nxt - dt.timedelta(days=1)).isoformat()
 
 
-def fundamentals(facts: dict, months: list[str], raw: pd.Series) -> dict[str, list]:
+def fundamentals(facts: dict, months: list[str], raw: pd.Series, splits=None) -> dict[str, list]:
     """SEC companyfacts → 월별 재무 지표"""
     ni = annual_values(facts, ["NetIncomeLoss", "NetIncomeLossAvailableToCommonStockholdersBasic", "ProfitLoss",
                                "NetIncomeLossAttributableToParent", "IncomeLossFromContinuingOperations"])
@@ -190,10 +210,11 @@ def fundamentals(facts: dict, months: list[str], raw: pd.Series) -> dict[str, li
         tot = dict((e, (f, v)) for f, e, v in instant_values(facts, ["LiabilitiesAndStockholdersEquity"]))
         eqd = dict((e, v) for f, e, v in eq)
         li = sorted((f, e, v - eqd[e]) for e, (f, v) in tot.items() if e in eqd)
-    return metrics(ni, eq, li, shares_values(facts), months, raw)
+    return metrics(ni, eq, li, shares_values(facts), months, raw, splits=splits)
 
 
-def metrics(ni, eq, li, sh, months: list[str], raw: pd.Series, cap_unit: float = 1e9) -> dict[str, list]:
+def metrics(ni, eq, li, sh, months: list[str], raw: pd.Series, cap_unit: float = 1e9,
+            splits: list[tuple[str, float]] | None = None) -> dict[str, list]:
     """공시 시계열[(공시일, 기간말, 값)] → 월별 지표.
     per: 시가총액/연간 순이익, pbr: 시가총액/자본, roe: 순이익/자본(%),
     bps·eps: 주당 순자산·주당 순이익, debt: 부채/자본(%), cap: 시가총액(cap_unit 단위)
@@ -203,7 +224,12 @@ def metrics(ni, eq, li, sh, months: list[str], raw: pd.Series, cap_unit: float =
     for ym in months:
         d = month_end(ym)
         px = raw.get(ym, math.nan)
-        s, n, e, l = asof(sh, d), asof(ni, d), asof(eq, d), asof(li, d)
+        s_end, s = asof_full(sh, d)
+        n, e, l = asof(ni, d), asof(eq, d), asof(li, d)
+        # 주식수 기준일 이후 ~ 이번 달 말 사이에 분할이 있었으면 주식수를 그만큼 늘린다(원주가와 단위 맞춤)
+        for sd, ratio in splits or []:
+            if s_end < sd <= d:
+                s *= ratio
         mc = px * s if ok(px) and ok(s) else math.nan
         out["cap"].append(mc / cap_unit if ok(mc) else None)
         per = mc / n if ok(mc) and ok(n) and n > 0 else None
@@ -335,7 +361,7 @@ def main() -> int:
             time.sleep(0.25)
             if facts:
                 try:
-                    fund = fundamentals(facts, months, raw)
+                    fund = fundamentals(facts, months, raw, splits=split_events(daily[t]))
                 except Exception as e:
                     print(f"  fundamentals failed {t}: {e}", file=sys.stderr)
                     if len(SEC_DIAG["errors"]) < 5:

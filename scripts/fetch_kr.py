@@ -245,7 +245,8 @@ def main() -> int:
         if sum(v is not None for v in px) < 13:
             continue
         if c in codes:
-            f = fd.metrics(sorted(ni[c]), sorted(eq[c]), sorted(li[c]), sorted(sh[c]), months, raw)
+            f = fd.metrics(sorted(ni[c]), sorted(eq[c]), sorted(li[c]), sorted(sh[c]), months, raw,
+                           splits=fd.split_events(daily[t]))
         else:
             f = {k: [None] * len(months) for k in fd.FIELDS}
         stocks[c] = {"n": name, "s": mkt, "px": px, **{k: [fd.rnd(v, nd) for v in f[k]] for k, nd in fd.FIELDS.items()}}
