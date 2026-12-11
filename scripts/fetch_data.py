@@ -181,22 +181,30 @@ def month_end(ym: str) -> str:
     return (nxt - dt.timedelta(days=1)).isoformat()
 
 
-def fundamentals(facts: dict, months: list[str], raw: pd.Series) -> tuple[list, list, list]:
-    """월별 (PER, PBR, 시가총액[십억달러])"""
+def fundamentals(facts: dict, months: list[str], raw: pd.Series) -> dict[str, list]:
+    """월별 재무 지표.
+    per: 시가총액/연간 순이익, pbr: 시가총액/자본, roe: 연간 순이익/자본(%),
+    bps·eps: 주당 순자산·주당 순이익(달러), debt: 부채/자본(%), cap: 시가총액(십억달러)
+    """
     ni = annual_values(facts, ["NetIncomeLoss", "ProfitLoss", "NetIncomeLossAvailableToCommonStockholdersBasic"])
     eq = instant_values(facts, ["StockholdersEquity", "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest"])
+    li = instant_values(facts, ["Liabilities"])
     sh = shares_values(facts)
-    per, pbr, cap = [], [], []
+    out: dict[str, list] = {k: [] for k in ("per", "pbr", "roe", "bps", "eps", "debt", "cap")}
+    ok = lambda v: v == v  # NaN 아님
     for ym in months:
         d = month_end(ym)
         px = raw.get(ym, math.nan)
-        s = asof(sh, d)
-        mc = px * s if px == px and s == s else math.nan
-        n, e = asof(ni, d), asof(eq, d)
-        cap.append(mc / 1e9 if mc == mc else None)
-        per.append(mc / n if mc == mc and n == n and n > 0 else None)
-        pbr.append(mc / e if mc == mc and e == e and e > 0 else None)
-    return per, pbr, cap
+        s, n, e, l = asof(sh, d), asof(ni, d), asof(eq, d), asof(li, d)
+        mc = px * s if ok(px) and ok(s) else math.nan
+        out["cap"].append(mc / 1e9 if ok(mc) else None)
+        out["per"].append(mc / n if ok(mc) and ok(n) and n > 0 else None)
+        out["pbr"].append(mc / e if ok(mc) and ok(e) and e > 0 else None)
+        out["roe"].append(n / e * 100 if ok(n) and ok(e) and e > 0 else None)
+        out["bps"].append(e / s if ok(e) and ok(s) and s > 0 else None)
+        out["eps"].append(n / s if ok(n) and ok(s) and s > 0 else None)
+        out["debt"].append(l / e * 100 if ok(l) and ok(e) and e > 0 else None)
+    return out
 
 
 SEC_DIAG: dict = {"requests": 0, "ok": 0, "status": {}, "errors": []}
@@ -279,14 +287,14 @@ def main() -> int:
         px = [rnd(adj.get(m), 4) for m in months]
         if sum(v is not None for v in px) < 13:
             continue
-        per = pbr = cap = [None] * len(months)
+        fund = {k: [None] * len(months) for k in ("per", "pbr", "roe", "bps", "eps", "debt", "cap")}
         c = cik.get(t.upper()) or cik.get(t.replace("-", ".").upper())
         if c:
             facts = sec_get(f"https://data.sec.gov/api/xbrl/companyfacts/CIK{c:010d}.json")
             time.sleep(0.15)
             if facts:
                 try:
-                    per, pbr, cap = fundamentals(facts, months, raw)
+                    fund = fundamentals(facts, months, raw)
                 except Exception as e:
                     print(f"  fundamentals failed {t}: {e}", file=sys.stderr)
                     if len(SEC_DIAG["errors"]) < 5:
@@ -294,9 +302,13 @@ def main() -> int:
         stocks[t] = {
             "n": names.get(t.upper(), t).title() if t.upper() in names else t,
             "px": px,
-            "per": [rnd(v, 2) for v in per],
-            "pbr": [rnd(v, 3) for v in pbr],
-            "cap": [rnd(v, 2) for v in cap],
+            "per": [rnd(v, 2) for v in fund["per"]],
+            "pbr": [rnd(v, 3) for v in fund["pbr"]],
+            "roe": [rnd(v, 1) for v in fund["roe"]],
+            "bps": [rnd(v, 2) for v in fund["bps"]],
+            "eps": [rnd(v, 2) for v in fund["eps"]],
+            "debt": [rnd(v, 1) for v in fund["debt"]],
+            "cap": [rnd(v, 2) for v in fund["cap"]],
         }
         print(f"  {t}: {sum(v is not None for v in px)} months, PER {sum(v is not None for v in stocks[t]['per'])}")
 

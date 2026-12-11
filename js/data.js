@@ -8,7 +8,7 @@ export const ETF_NAMES = {
 
 export const D = {
   source: 'sample', updated: null, dates: [], N: 0,
-  P: {}, R: {}, ETF: [], SK: [], NAME: {}, PER: {}, PBR: {}, CAP: {},
+  P: {}, R: {}, ETF: [], SK: [], NAME: {}, PER: {}, PBR: {}, CAP: {}, ROE: {}, BPS: {}, EPS: {}, DEBT: {},
 };
 
 const num = v => (v == null || !isFinite(v) ? NaN : +v);
@@ -37,6 +37,10 @@ function useReal(j) {
     D.PER[k] = (s.per || []).map(num);
     D.PBR[k] = (s.pbr || []).map(num);
     D.CAP[k] = (s.cap || []).map(num);
+    D.ROE[k] = (s.roe || []).map(num);
+    D.BPS[k] = (s.bps || []).map(num);
+    D.EPS[k] = (s.eps || []).map(num);
+    D.DEBT[k] = (s.debt || []).map(num);
   }
   finish();
 }
@@ -63,14 +67,19 @@ function useSample() {
   for (let i = 1; i <= 40; i++) {
     const k = 'S' + String(i).padStart(2, '0'); D.SK.push(k); D.NAME[k] = '가상 종목 ' + k;
     const b = .7 + .7 * rnd(), sz = gs(); let v = gs();
-    R[k] = new Array(N).fill(0); D.PER[k] = []; D.PBR[k] = []; D.CAP[k] = [];
+    R[k] = new Array(N).fill(0); D.PER[k] = []; D.PBR[k] = []; D.CAP[k] = []; D.ROE[k] = []; D.BPS[k] = []; D.EPS[k] = []; D.DEBT[k] = [];
+    const q = gs(), lev = 40 + 60 * rnd(); // 수익성(ROE) 성향, 부채비율 성향
     for (let t = 0; t < N; t++) {
       if (t > 0) R[k][t] = Math.max(-.6, b * mk[t] + .004 * v - .0022 * sz + .065 * gs());
       v = .97 * v + .24 * gs();
       D.PER[k][t] = Math.exp(2.7 - .35 * v + .15 * gs()); D.PBR[k][t] = Math.exp(.5 - .35 * v + .15 * gs());
+      D.ROE[k][t] = 100 * D.PBR[k][t] / D.PER[k][t] + 2 * q; D.DEBT[k][t] = Math.max(5, lev * (1 + .1 * gs()));
     }
     D.P[k] = [100]; for (let t = 1; t < N; t++) D.P[k][t] = D.P[k][t - 1] * (1 + R[k][t]);
-    for (let t = 0; t < N; t++) D.CAP[k][t] = D.P[k][t] * Math.exp(1.2 * sz + .1 * gs());
+    for (let t = 0; t < N; t++) {
+      D.CAP[k][t] = D.P[k][t] * Math.exp(1.2 * sz + .1 * gs());
+      D.EPS[k][t] = D.P[k][t] / D.PER[k][t]; D.BPS[k][t] = D.P[k][t] / D.PBR[k][t];
+    }
   }
   for (const k of D.ETF) { D.P[k] = [100]; for (let t = 1; t < N; t++) D.P[k][t] = D.P[k][t - 1] * (1 + R[k][t]); }
   finish();

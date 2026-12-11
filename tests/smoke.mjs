@@ -4,13 +4,14 @@ import { D, loadFromObject } from '../js/data.js';
 import { run, stats } from '../js/engine.js';
 import { STRATEGIES, customStrategy } from '../js/strategies.js';
 
-function reset() { for (const k of Object.keys(D)) delete D[k]; Object.assign(D, { P: {}, R: {}, ETF: [], SK: [], NAME: {}, PER: {}, PBR: {}, CAP: {}, dates: [] }); }
+function reset() { for (const k of Object.keys(D)) delete D[k]; Object.assign(D, { P: {}, R: {}, ETF: [], SK: [], NAME: {}, PER: {}, PBR: {}, CAP: {}, ROE: {}, BPS: {}, EPS: {}, DEBT: {}, dates: [] }); }
 
 function check(label) {
   const s = 12, e = D.N - 1;
   const all = [];
   for (const [cat, list] of Object.entries(STRATEGIES)) for (const st of list) {
     const p = {}; st.ps.forEach(q => (p[q.k] = q.v));
+    if (st.id === 'screen') { p.perMax = 25; p.pbrMax = ''; p.roeMin = 10; p.debtMax = 150; }
     const { eq, last } = run(st.fn(p), s, e, +(p.reb || 1), .001);
     const r = stats(eq, s);
     if (!eq.every(Number.isFinite) || !Number.isFinite(r.cagr)) throw new Error(`${label} ${st.id}: NaN`);
@@ -32,7 +33,7 @@ const assets = {}; ['SPY', 'QQQ', 'EFA', 'EEM', 'VNQ', 'TLT', 'IEF', 'SHY', 'GLD
 const stocks = {};
 for (let i = 0; i < 30; i++) {
   const px = walk(i % 3 === 0 ? 60 : 0, .001 * (i % 7));
-  stocks['T' + i] = { n: 'Test ' + i, px, per: px.map((v, j) => (v == null || j < 14 ? null : 5 + (i * 7 + j) % 30 - (i % 5 === 0 ? 40 : 0))), pbr: px.map(v => (v == null ? null : 1 + i / 10)), cap: px.map(v => (v == null ? null : v * (i + 1))) };
+  stocks['T' + i] = { n: 'Test ' + i, px, per: px.map((v, j) => (v == null || j < 14 ? null : 5 + (i * 7 + j) % 30 - (i % 5 === 0 ? 40 : 0))), pbr: px.map(v => (v == null ? null : 1 + i / 10)), cap: px.map(v => (v == null ? null : v * (i + 1))), roe: px.map((v, j) => (v == null || j < 14 ? null : (i * 3 + j) % 35 - 5)), debt: px.map(v => (v == null ? null : 50 + i * 5)), bps: px.map(v => (v == null ? null : v / (1 + i / 10))), eps: px.map(v => (v == null ? null : v / 20)) };
 }
 loadFromObject({ updated: '2026-12-02', dates: months, assets, stocks });
 check('real-shaped');

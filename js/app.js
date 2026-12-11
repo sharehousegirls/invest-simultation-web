@@ -54,7 +54,7 @@ function renderCtl() {
     return;
   }
   const s = strat();
-  const noFund = cat === 'factor' && (!D.SK.length || (['per', 'pbr', 'small', 'vm'].includes(s.id) && !hasFund(s.id)));
+  const noFund = cat === 'factor' && (!D.SK.length || (['per', 'pbr', 'small', 'vm', 'screen', 'roe'].includes(s.id) && !hasFund(s.id)));
   $('pick').innerHTML = `<label class="f">전략<select id="sel">${ST[cat].map(x => `<option value="${x.id}"${x.id === s.id ? ' selected' : ''}>${x.name}</option>`).join('')}</select></label>
     <p class="desc">${s.desc}${cat === 'factor' ? ` <span class="small">대상: ${D.source === 'real' ? `미국 대형주 ${D.SK.length}종` : '가상 종목 40개'}</span>` : ''}</p>
     ${noFund ? '<p class="desc warn">이 전략에 필요한 재무 데이터가 아직 없어 결과가 현금으로 표시됩니다.</p>' : ''}`;
@@ -63,11 +63,12 @@ function renderCtl() {
     const val = v[p.k] ?? p.v;
     if (p.type === 'asset') return `<label class="f">${p.l}<select data-p="${p.k}">${assetOpts(val)}</select></label>`;
     if (p.type === 'sel') return `<label class="f">${p.l}<select data-p="${p.k}">${p.opts.map(o => `<option value="${o[0]}"${+val === o[0] ? ' selected' : ''}>${o[1]}</option>`).join('')}</select></label>`;
-    return `<label class="f">${p.l}<input type="number" data-p="${p.k}" value="${+val}" min="${p.min}" max="${p.max}" step="${p.step || 1}" inputmode="decimal"></label>`;
+    const shown = p.opt && (val === '' || val == null) ? '' : +val;
+    return `<label class="f">${p.l}<input type="number" data-p="${p.k}" value="${shown}" min="${p.min}" max="${p.max}" step="${p.step || 1}" inputmode="decimal"${p.opt ? ' placeholder="제한 없음"' : ''}></label>`;
   }).join('');
 }
 const hasFund = id => {
-  const src = id === 'pbr' ? D.PBR : id === 'small' ? D.CAP : D.PER;
+  const src = id === 'pbr' ? D.PBR : id === 'small' ? D.CAP : id === 'roe' ? D.ROE : D.PER;
   return D.SK.some(k => (src[k] || []).some(isFinite));
 };
 
@@ -80,7 +81,10 @@ function build() {
   const s = strat(), p = {};
   s.ps.forEach(q => {
     const v = (vals[s.id] || {})[q.k] ?? q.v;
-    p[q.k] = q.type === 'asset' ? (D.P[v] ? v : 'SPY') : Math.min(q.max ?? 1e9, Math.max(q.min ?? -1e9, +v || q.v));
+    if (q.type === 'asset') p[q.k] = D.P[v] ? v : 'SPY';
+    else if (q.type === 'sel') p[q.k] = isNaN(+v) ? v : +v;
+    else if (q.opt) p[q.k] = v === '' || v == null || isNaN(+v) ? NaN : Math.min(q.max, Math.max(q.min, +v));
+    else p[q.k] = Math.min(q.max ?? 1e9, Math.max(q.min ?? -1e9, +v || q.v));
   });
   if (p.f != null && p.s != null && p.f >= p.s) p.s = p.f + 1;
   return { name: s.name + (p.a ? ' · ' + p.a : ''), reb: +(p.reb || 1), wf: () => s.fn(p) };

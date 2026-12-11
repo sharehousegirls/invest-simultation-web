@@ -30,6 +30,9 @@ def facts():
                 {"start": "2020-01-01", "end": "2020-12-31", "val": 20e9, "form": "10-K", "filed": "2021-02-15", "accn": "a2"},
                 {"start": "2020-10-01", "end": "2020-12-31", "val": 5e9, "form": "10-K", "filed": "2021-02-15", "accn": "a2"},  # 분기: 무시
             ]}},
+            "Liabilities": {"units": {"USD": [
+                {"end": "2019-12-31", "val": 25e9, "form": "10-K", "filed": "2020-02-15", "accn": "a1"},
+            ]}},
             "StockholdersEquity": {"units": {"USD": [
                 {"end": "2019-12-31", "val": 50e9, "form": "10-K", "filed": "2020-02-15", "accn": "a1"},
                 {"end": "2020-06-30", "val": 60e9, "form": "10-Q", "filed": "2020-08-01", "accn": "q2"},
@@ -45,13 +48,17 @@ def facts():
 def test_fundamentals_point_in_time():
     months = ["2020-01", "2020-03", "2020-09", "2021-03"]
     raw = pd.Series({"2020-01": 100.0, "2020-03": 100.0, "2020-09": 100.0, "2021-03": 200.0})
-    per, pbr, cap = fd.fundamentals(facts(), months, raw)
+    f = fd.fundamentals(facts(), months, raw)
+    per, pbr, cap = f["per"], f["pbr"], f["cap"]
     assert per[0] is None and cap[0] is None  # 1월말엔 아직 공시 전
     assert cap[1] == 100.0  # 100달러 × 10억주 = 1000억달러 = 100(십억)
     assert math.isclose(per[1], 10.0)  # 1000억 / 순이익 100억
     assert math.isclose(pbr[1], 2.0)
     assert math.isclose(pbr[2], 100e9 / 60e9)  # 10-Q 자본 반영
     assert math.isclose(per[3], 200e9 / 20e9)  # 2020년 순이익 반영, 재공시값 무시
+    assert math.isclose(f["roe"][1], 20.0)  # 100억 / 500억
+    assert math.isclose(f["bps"][1], 50.0) and math.isclose(f["eps"][1], 10.0)
+    assert math.isclose(f["debt"][1], 50.0)  # 250억 / 500억
 
 
 def test_build_rounding():

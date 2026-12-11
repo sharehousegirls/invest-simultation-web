@@ -34,7 +34,7 @@ jobs:
         run: python tests/test_fetch.py
       - name: Fetch data
         env:
-          SEC_USER_AGENT: "invest-simulation-web sharehousegirls@users.noreply.github.com"
+          SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}   # 예: "Quant Backtest Lab 내이메일@gmail.com" (Settings → Secrets에 등록)
         run: python scripts/fetch_data.py
       - name: Commit data
         run: |
