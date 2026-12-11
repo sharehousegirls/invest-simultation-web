@@ -112,9 +112,7 @@ async function compute() {
   last = { s, e, cap, series };
   draw(); table(); heat(series[0].eq, s); holdings(r0.last, e);
   robust(me, s, e, fee, bm, series[0].eq, series.at(-1).eq);
-  const st = stats(series[0].eq, s), sb = stats(series.at(-1).eq, s), [ey, em] = D.dates[e];
-  $('head').textContent = `${me.name}: ${fmtW(cap)}이 ${fmtW(cap * st.fin)}으로, 연 ${pct(st.cagr)}`;
-  $('sub').textContent = `${a}년 1월 – ${ey}년 ${em}월 · 같은 기간 ${bm}는 연 ${pct(sb.cagr)} · 최대 낙폭 ${pct(st.mdd)} (벤치마크 ${pct(sb.mdd)})`;
+  $('head').textContent = me.name;
   save();
 }
 
@@ -153,7 +151,7 @@ const ro = new ResizeObserver(draw); ro.observe($('svg'));
 
 function table() {
   const { s, cap, series } = last, ss = series.map(x => stats(x.eq, s));
-  const rows = [['최종 금액', x => fmtW(cap * x.fin), 'fin'], ['CAGR', x => pct(x.cagr), 'cagr'], ['MDD', x => pct(x.mdd), 'mdd'], ['샤프지수', x => x.sharpe.toFixed(2), 'sharpe'], ['연 변동성', x => (x.vol * 100).toFixed(1) + '%', 'vol', 1], ['최고의 해', x => pct(x.bestY), 'bestY'], ['최악의 해', x => pct(x.worstY), 'worstY']];
+  const rows = [['최종 금액', x => fmtW(cap * x.fin), 'fin'], ['CAGR', x => pct(x.cagr), 'cagr'], ['MDD', x => pct(x.mdd), 'mdd'], ['샤프지수', x => x.sharpe.toFixed(2), 'sharpe'], ['연 변동성', x => (x.vol * 100).toFixed(1) + '%', 'vol', 1], ['최고의 해', x => `${pct(x.bestY)} (${x.bestYr}년)`, 'bestY'], ['최악의 해', x => `${pct(x.worstY)} (${x.worstYr}년)`, 'worstY']];
   $('stats').innerHTML = `<thead><tr><th>지표</th>${series.map(x => `<th><span style="color:${x.col}">■</span> ${esc(x.name)}</th>`).join('')}</tr></thead><tbody>` +
     rows.map(([l, f, k, low]) => { const vs = ss.map(x => x[k]), bst = low ? Math.min(...vs) : Math.max(...vs); return `<tr><td>${l}</td>${ss.map(x => `<td class="num${x[k] === bst && ss.length > 1 ? ' good' : ''}">${f(x)}</td>`).join('')}</tr>`; }).join('') + '</tbody>';
 }
