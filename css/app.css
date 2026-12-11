@@ -24,9 +24,9 @@ button,select,input{font:inherit;font-size:16px;color:var(--ink)}:focus-visible{
 #sub{margin:12px 0 0;font-size:17px;max-width:70ch;color:var(--mute)}
 
 /* 메인: 조작판 + 차트 */
-.main{display:grid;grid-template-columns:340px minmax(0,1fr);grid-template-areas:"ctl pic";gap:28px;align-items:start}
+.main{display:grid;grid-template-columns:340px minmax(0,1fr);grid-template-rows:auto 1fr;grid-template-areas:"ctl pic" "ctl sts";gap:20px 28px;align-items:start}.sts{grid-area:sts}@media(min-width:861px){.ctl{position:sticky;top:16px;max-height:calc(100vh - 32px);overflow:auto}}.sts .h3{font-size:20px;margin:4px 0 8px}
 .pic{grid-area:pic}.ctl{grid-area:ctl;background:var(--card);border:1px solid var(--line);padding:18px;border-radius:4px}
-@media(max-width:860px){.main{grid-template-columns:minmax(0,1fr);grid-template-areas:"pic" "ctl"}}
+@media(max-width:860px){.main{grid-template-columns:minmax(0,1fr);grid-template-rows:auto;grid-template-areas:"pic" "ctl" "sts"}}
 .tabs{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);border:1px solid var(--ink);margin-bottom:14px}
 .tabs button{min-height:44px;border:0;background:none;cursor:pointer;font-size:14px;font-weight:600;padding:4px}
 .tabs button+button{border-left:1px solid var(--ink)}.tabs button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
