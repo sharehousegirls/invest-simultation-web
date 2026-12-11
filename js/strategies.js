@@ -6,7 +6,7 @@ import { sma, mom, rsi, vol, score13612, best, topN, rankOf } from './engine.js'
 const pA = { k: 'a', l: '대상 자산', type: 'asset', v: 'SPY' };
 const pReb = v => ({ k: 'reb', l: '리밸런싱 주기', type: 'sel', v, opts: [[1, '매월'], [3, '분기'], [6, '반기'], [12, '매년']] });
 const pN = { k: 'n', l: '보유 종목 수', v: 10, min: 3, max: 30 };
-const hold = (a, ok) => (ok ? { [a]: 1 } : { SHY: 1 });
+const hold = (a, ok) => (ok ? { [a]: 1 } : { [D.CASH]: 1 });
 const m121 = (k, t) => (t < 12 ? NaN : D.P[k][t - 1] / D.P[k][t - 12] - 1);
 const pos = v => (v > 0 ? v : NaN); // 적자 기업(PER 음수)은 제외
 const off = x => x === '' || x == null || Number.isNaN(+x); // 빈 조건은 사용 안 함
@@ -54,7 +54,7 @@ export const STRATEGIES = {
     { id: 'rsi', name: 'RSI 역추세', desc: 'RSI가 매수선 아래로 떨어지면 사고, 매도선 위로 올라가면 팝니다. 그 사이에는 이전 상태를 유지합니다.', ps: [pA, { k: 'n', l: 'RSI 기간(개월)', v: 6, min: 2, max: 24 }, { k: 'lo', l: '매수선', v: 40, min: 5, max: 60 }, { k: 'hi', l: '매도선', v: 80, min: 50, max: 99 }],
       fn: p => { let h = true; return t => { const r = rsi(p.a, t, p.n); if (h && r > p.hi) h = false; else if (!h && r < p.lo) h = true; return hold(p.a, h); }; } },
     { id: 'bb', name: '볼린저 밴드 돌파', desc: '가격이 상단 밴드를 뚫으면 매수, 중심선(이동평균) 아래로 내려가면 매도합니다.', ps: [pA, { k: 'n', l: '기간(개월)', v: 12, min: 3, max: 36 }, { k: 'm', l: '밴드 폭(표준편차 배수)', v: 1, min: .5, max: 3, step: .1 }],
-      fn: p => { let h = false; return t => { if (t < p.n) return { SHY: 1 }; const m = sma(p.a, t, p.n); let s = 0; for (let i = t - p.n + 1; i <= t; i++) s += (D.P[p.a][i] - m) ** 2; const up = m + p.m * Math.sqrt(s / p.n); if (!h && D.P[p.a][t] > up) h = true; else if (h && D.P[p.a][t] < m) h = false; return hold(p.a, h); }; } },
+      fn: p => { let h = false; return t => { if (t < p.n) return { [D.CASH]: 1 }; const m = sma(p.a, t, p.n); let s = 0; for (let i = t - p.n + 1; i <= t; i++) s += (D.P[p.a][i] - m) ** 2; const up = m + p.m * Math.sqrt(s / p.n); if (!h && D.P[p.a][t] > up) h = true; else if (h && D.P[p.a][t] < m) h = false; return hold(p.a, h); }; } },
   ],
 };
 

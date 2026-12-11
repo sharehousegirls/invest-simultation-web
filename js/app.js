@@ -24,19 +24,21 @@ function setupYears() {
   $('y1').innerHTML = ys.filter(y => y >= starts[0]).map(y => `<option>${y}</option>`).join('');
   $('y0').value = starts.includes(2008) ? 2008 : starts[0];
   $('y1').value = lastY;
-  $('bm').innerHTML = assetOpts('SPY');
+  $('bm').innerHTML = assetOpts(D.DEF);
 }
 
 function setupSource() {
-  const real = D.source === 'real', [ly, lm] = D.dates.at(-1);
+  const real = D.source === 'real', [ly, lm] = D.dates.at(-1), kr = D.market === 'kr';
   $('badge').textContent = real ? '실제 데이터' : '샘플 데이터';
   $('badge').className = 'badge' + (real ? ' real' : '');
+  document.querySelectorAll('#mkt button').forEach(b => b.setAttribute('aria-pressed', b.dataset.m === D.market));
+  document.querySelector('#tabs [data-c=alloc]').hidden = kr;
   $('srcline').textContent = real
-    ? `실제 데이터 · ETF ${D.ETF.length}종, S&P 500 종목 ${D.SK.length}개 · ${ly}년 ${lm}월말까지 · ${D.updated || ''} 갱신`
+    ? `실제 데이터 · 비교 자산 ${D.ETF.length}종, ${D.UNIV} ${D.SK.length}개 · ${ly}년 ${lm}월말까지 · ${D.updated || ''} 갱신`
     : '가상 샘플 데이터 — 실제 데이터가 아직 수집되지 않아, 하락장을 흉내 낸 연습용 시세로 보여주고 있어요.';
-  $('srcdetail').textContent = real
-    ? `시세: ${D.meta?.price_source || 'Yahoo Finance'} 배당·분할 반영 수정주가. 재무: ${D.meta?.fundamental_source || 'SEC EDGAR'} 공시값. 종목 유니버스는 현재 S&P 500 구성 종목이라 과거에 상장폐지·편출된 종목이 빠진 생존 편향이 있습니다.`
-    : '샘플 데이터는 ETF 10종과 가상 종목 40개의 2003–2025년 월간 시세를 브라우저에서 생성한 것입니다.';
+  $('srcdetail').textContent = !real ? '샘플 데이터는 ETF 10종과 가상 종목 40개의 2003–2025년 월간 시세를 브라우저에서 생성한 것입니다.'
+    : kr ? '시세: Yahoo Finance 수정주가. 재무: 금융감독원 OpenDART 사업보고서 주요계정(연결 우선), 다음 해 4월 1일부터 반영. 종목은 네이버 증권 시가총액 순위 기준 현재 코스피·코스닥 각 상위 100개(보통주)라 생존 편향이 있습니다. 현금은 수익 0%로 계산합니다.'
+    : `시세: ${D.meta?.price_source || 'Yahoo Finance'} 배당·분할 반영 수정주가. 재무: ${D.meta?.fundamental_source || 'SEC EDGAR'} 공시값. 종목 유니버스는 현재 S&P 500 구성 종목이라 과거에 상장폐지·편출된 종목이 빠진 생존 편향이 있습니다.`;
 }
 
 function renderCtl() {
@@ -44,24 +46,25 @@ function renderCtl() {
   if (cat === 'custom') {
     $('pick').innerHTML = '<div class="desc">조건을 골라 나만의 규칙을 만듭니다. 조건이 맞는 달에는 대상 자산을, 아니면 대체 자산을 보유합니다.</div>';
     const c = custom.c, ck = (i, on) => `<input type="checkbox" data-ci="${i}" ${on ? 'checked' : ''} aria-label="조건 ${i + 1} 사용">`;
-    $('params').innerHTML = `<label class="f">대상 자산<select data-cu="a">${assetOpts(custom.a)}</select></label>
+    $('params').innerHTML = `<label class="f">대상 자산<select data-cu="a">${assetOpts(D.P[custom.a] ? custom.a : D.DEF)}</select></label>
      <div class="cond">${ck(0, c[0].on)} 가격 &gt; <input type="number" data-cn="0" data-f="n" value="${+c[0].n}" min="2" max="36" aria-label="이동평균 기간">개월 이동평균</div>
      <div class="cond">${ck(1, c[1].on)} 12개월 수익률 &gt; <input type="number" data-cn="1" data-f="x" value="${+c[1].x}" step="1" aria-label="모멘텀 기준">%</div>
      <div class="cond">${ck(2, c[2].on)} RSI(6개월) &lt; <input type="number" data-cn="2" data-f="x" value="${+c[2].x}" min="5" max="99" aria-label="RSI 기준"></div>
      <div class="cond">${ck(3, c[3].on)} 6개월 변동성 &lt; <input type="number" data-cn="3" data-f="x" value="${+c[3].x}" min="1" max="100" aria-label="변동성 기준">%</div>
      <div class="row2"><label class="f">조건 결합<select data-cu="logic"><option value="and"${custom.logic === 'and' ? ' selected' : ''}>모두 만족(AND)</option><option value="or"${custom.logic === 'or' ? ' selected' : ''}>하나라도(OR)</option></select></label>
-     <label class="f">아닐 때 보유<select data-cu="alt">${assetOpts(custom.alt)}</select></label></div>`;
+     <label class="f">아닐 때 보유<select data-cu="alt">${assetOpts(D.P[custom.alt] ? custom.alt : D.CASH)}</select></label></div>`;
     return;
   }
   const s = strat();
   const noFund = false; // 재무 데이터는 필요할 때 받으므로 받은 뒤 renderWarn()에서 판단
   $('pick').innerHTML = `<label class="f">전략<select id="sel">${ST[cat].map(x => `<option value="${x.id}"${x.id === s.id ? ' selected' : ''}>${x.name}</option>`).join('')}</select></label>
-    <p class="desc">${s.desc}${cat === 'factor' ? ` <span class="small">대상: ${D.source === 'real' ? `S&P 500 종목 ${D.SK.length}개` : '가상 종목 40개'}${D.source === 'real' && (s.needs || []).length ? ' · 재무 지표는 2010년 무렵부터 있어 그 이전 기간은 현금으로 계산됩니다' : ''}</span>` : ''}</p>
+    <p class="desc">${s.desc}${cat === 'factor' ? ` <span class="small">대상: ${D.source === 'real' ? `${D.UNIV} ${D.SK.length}개` : '가상 종목 40개'}${D.source === 'real' && (s.needs || []).length ? ` · 재무 지표는 ${D.FUND_FROM}부터 있어 그 이전 기간은 현금으로 계산됩니다` : ''}</span>` : ''}</p>
     <p class="desc warn" id="fundwarn"${noFund ? '' : ' hidden'}>이 전략에 필요한 재무 데이터가 아직 없어 결과가 현금으로 표시됩니다.</p>`;
   const v = vals[s.id] || {};
-  $('params').innerHTML = s.ps.map(p => {
+  $('params').innerHTML = s.ps.map(p0 => {
+    const p = { ...p0, l: p0.l.replace('십억달러', D.CAPU).replace('(달러)', `(${D.CUR})`) };
     const val = v[p.k] ?? p.v;
-    if (p.type === 'asset') return `<label class="f">${p.l}<select data-p="${p.k}">${assetOpts(val)}</select></label>`;
+    if (p.type === 'asset') return `<label class="f">${p.l}<select data-p="${p.k}">${assetOpts(D.P[val] ? val : D.DEF)}</select></label>`;
     if (p.type === 'sel') return `<label class="f">${p.l}<select data-p="${p.k}">${p.opts.map(o => `<option value="${o[0]}"${+val === o[0] ? ' selected' : ''}>${o[1]}</option>`).join('')}</select></label>`;
     const shown = p.opt && (val === '' || val == null) ? '' : +val;
     return `<label class="f">${p.l}<input type="number" data-p="${p.k}" value="${shown}" min="${p.min}" max="${p.max}" step="${p.step || 1}" inputmode="decimal"${p.opt ? ' placeholder="제한 없음"' : ''}></label>`;
@@ -79,13 +82,13 @@ const hasFund = id => {
 function build(over = {}) {
   if (cat === 'custom') {
     const u = JSON.parse(JSON.stringify(custom));
-    if (!D.P[u.a]) u.a = 'SPY'; if (!D.P[u.alt]) u.alt = 'SHY';
+    if (!D.P[u.a]) u.a = D.DEF; if (!D.P[u.alt]) u.alt = D.CASH;
     return { name: '직접 조립: ' + u.a, reb: 1, needs: [], wf: () => customStrategy(u) };
   }
   const s = strat(), p = {};
   s.ps.forEach(q => {
     const v = over[q.k] ?? (vals[s.id] || {})[q.k] ?? q.v;
-    if (q.type === 'asset') p[q.k] = D.P[v] ? v : 'SPY';
+    if (q.type === 'asset') p[q.k] = D.P[v] ? v : D.DEF;
     else if (q.type === 'sel') p[q.k] = isNaN(+v) ? v : +v;
     else if (q.opt) p[q.k] = v === '' || v == null || isNaN(+v) ? NaN : Math.min(q.max, Math.max(q.min, +v));
     else p[q.k] = Math.min(q.max ?? 1e9, Math.max(q.min ?? -1e9, +v || q.v));
@@ -190,8 +193,8 @@ function robust(me, s, e, fee, bm, eq, beq) {
   // 5) 데이터 한계
   const notes = [];
   if (D.source !== 'real') notes.push('가상 샘플 데이터라 실제 성과가 아니에요.');
-  if (D.source === 'real' && cat === 'factor') notes.push('현재 S&P 500 구성 종목만 대상이라 과거에 빠진 종목이 없는 생존 편향이 있어요(성과가 실제보다 좋게 보일 수 있음).');
-  if (D.source === 'real' && (me.needs || []).length) notes.push('재무 지표는 2010년 무렵부터 있어 그 이전은 현금으로 계산돼요.');
+  if (D.source === 'real' && cat === 'factor') notes.push(`지금 기준 ${D.UNIV}만 대상이라 과거에 빠진 종목이 없는 생존 편향이 있어요(성과가 실제보다 좋게 보일 수 있음).`);
+  if (D.source === 'real' && (me.needs || []).length) notes.push(`재무 지표는 ${D.FUND_FROM}부터 있어 그 이전은 현금으로 계산돼요.`);
   if (notes.length) out.push(card(null, '데이터 한계', notes.join(' ')));
   $('robust').innerHTML = out.join('');
 }
@@ -224,13 +227,26 @@ function bind() {
   });
   $('pin').onclick = () => { if (pins.length >= 3) pins.shift(); pins.push(build()); compute(); };
   $('legend').onclick = e => { const b = e.target.closest('[data-un]'); if (b) { pins.splice(+b.dataset.un, 1); compute(); } };
-  $('reset').onclick = () => { pins = []; vals = {}; cat = 'alloc'; cur = { alloc: 'gem', factor: 'vm', tech: 'sma' }; setupYears(); $('cap').value = 1000; $('fee').value = .1; renderCtl(); compute(); };
+  $('reset').onclick = () => { pins = []; vals = {}; cat = D.market === 'kr' ? 'factor' : 'alloc'; cur = { alloc: 'gem', factor: 'vm', tech: 'sma' }; setupYears(); $('cap').value = 1000; $('fee').value = .1; renderCtl(); compute(); };
   const ax = l => { logY = l; $('log').setAttribute('aria-pressed', l); $('lin').setAttribute('aria-pressed', !l); draw(); };
   $('lin').onclick = () => ax(false); $('log').onclick = () => ax(true);
 }
 
+async function switchMarket(m) {
+  $('srcline').textContent = '데이터를 불러오는 중…';
+  const ok = await loadData(m);
+  if (!ok) { await loadData('us'); $('mktmsg').hidden = false; }
+  else $('mktmsg').hidden = true;
+  try { localStorage.setItem('qlab-mkt', D.market); } catch (e) { /* 무시 */ }
+  pins = [];
+  if (D.market === 'kr' && cat === 'alloc') cat = 'factor';
+  setupSource(); setupYears(); renderCtl(); compute();
+}
+
 (async () => {
-  await loadData();
+  let m = 'us'; try { m = localStorage.getItem('qlab-mkt') || 'us'; } catch (e) { /* 무시 */ }
   if (!ST[cat] && cat !== 'custom') cat = 'alloc';
-  setupSource(); setupYears(); renderCtl(); bind(); compute();
+  bind();
+  $('mkt').onclick = e => { const b = e.target.closest('button'); if (b && b.dataset.m !== D.market) switchMarket(b.dataset.m); };
+  await switchMarket(m);
 })();

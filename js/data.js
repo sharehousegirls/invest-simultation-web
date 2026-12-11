@@ -6,10 +6,18 @@ export const ETF_NAMES = {
   TLT: '미국 장기채', IEF: '미국 중기채', SHY: '단기채(현금)', GLD: '금', DBC: '원자재',
 };
 
-export const D = {
-  source: 'sample', updated: null, dates: [], N: 0,
-  P: {}, R: {}, ETF: [], SK: [], NAME: {}, PER: {}, PBR: {}, CAP: {}, ROE: {}, BPS: {}, EPS: {}, DEBT: {},
+export const D = {};
+// 시장별 설정: 기본 비교 자산, 현금 자산, 통화 단위, 대상 설명, 재무 시작 시점
+const MARKETS = {
+  us: { DEF: 'SPY', CASH: 'SHY', CUR: '달러', CAPU: '십억달러', UNIV: 'S&P 500 종목', FUND_FROM: '2010년 무렵' },
+  kr: { DEF: 'KODEX200', CASH: 'CASH', CUR: '원', CAPU: '십억원', UNIV: '코스피·코스닥 시총 상위 종목', FUND_FROM: '2016년 4월' },
 };
+function reset(market) {
+  for (const k of Object.keys(D)) delete D[k];
+  Object.assign(D, { market, source: 'sample', updated: null, dates: [], N: 0, P: {}, R: {}, ETF: [], SK: [], NAME: {}, SECTOR: {},
+    PER: {}, PBR: {}, CAP: {}, ROE: {}, BPS: {}, EPS: {}, DEBT: {} }, MARKETS[market] || MARKETS.us);
+  loaded.clear();
+}
 
 const num = v => (v == null || !isFinite(v) ? NaN : +v);
 
@@ -26,19 +34,21 @@ function finish() {
 const FKEY = { per: 'PER', pbr: 'PBR', cap: 'CAP', roe: 'ROE', bps: 'BPS', eps: 'EPS', debt: 'DEBT' };
 let BASE = 'data/us/';
 const loaded = new Set();
+reset('us');
 
 function useReal(meta, px) {
   D.source = 'real';
   D.updated = meta.updated || null;
   D.meta = meta.meta || {};
   D.dates = meta.dates.map(s => [+s.slice(0, 4), +s.slice(5, 7)]);
-  D.ETF = Object.keys(meta.assets).filter(k => ETF_NAMES[k]);
-  for (const k of D.ETF) D.P[k] = meta.assets[k].map(num);
+  const an = meta.anames || {};
+  D.ETF = Object.keys(meta.assets).filter(k => an[k] || ETF_NAMES[k]);
+  for (const k of D.ETF) { D.P[k] = meta.assets[k].map(num); D.NAME[k] = an[k] || ETF_NAMES[k]; }
   for (const [k, s] of Object.entries(meta.stocks || {})) {
     if (!px[k]) continue;
     D.SK.push(k);
     D.NAME[k] = s.n || k;
-    D.SECTOR = D.SECTOR || {}; D.SECTOR[k] = s.s || '';
+    D.SECTOR[k] = s.s || '';
     D.P[k] = px[k].map(num);
   }
   for (const f in FKEY) for (const k of D.SK) D[FKEY[f]][k] = [];
@@ -100,7 +110,9 @@ function useSample() {
   finish();
 }
 
+// 시장 데이터를 불러온다. 미국은 실패하면 샘플로, 한국은 실패하면 false를 돌려준다.
 export async function loadData(market = 'us') {
+  reset(market);
   BASE = `data/${market}/`;
   try {
     const get = async n => { const r = await fetch(BASE + n, { cache: 'no-cache' }); if (!r.ok) throw new Error(n); return r.json(); };
@@ -108,13 +120,15 @@ export async function loadData(market = 'us') {
     if (!meta.dates?.length || !meta.assets) throw new Error('bad data');
     useReal(meta, px);
   } catch (e) {
-    useSample();
+    if (market !== 'us') return false;
+    reset('us'); useSample();
   }
-  return D;
+  return true;
 }
 
 // 테스트용: 분할 파일 내용을 객체로 직접 넣는다. fields: {per: {...}, ...}
-export function loadFromObject(j) {
+export function loadFromObject(j, market = 'us') {
+  reset(market);
   if (!j) { useSample(); return D; }
   useReal(j.meta, j.px);
   for (const [f, obj] of Object.entries(j.fields || {})) { for (const k of D.SK) D[FKEY[f]][k] = obj[k] ? obj[k].map(num) : []; loaded.add(f); }

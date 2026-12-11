@@ -66,7 +66,7 @@ export function stats(eq, s) {
   const mu = rs.reduce((a, b) => a + b, 0) / n;
   const sd = Math.sqrt(rs.reduce((a, b) => a + (b - mu) ** 2, 0) / Math.max(1, n - 1)) * Math.sqrt(12);
   let rf = 0;
-  for (let i = 1; i <= n; i++) rf += D.R.SHY?.[s + i] || 0;
+  for (let i = 1; i <= n; i++) rf += D.R[D.CASH]?.[s + i] || 0;
   rf /= n;
   let pk = 1, dd = 0;
   for (const v of eq) { pk = Math.max(pk, v); dd = Math.min(dd, v / pk - 1); }

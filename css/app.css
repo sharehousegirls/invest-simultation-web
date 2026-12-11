@@ -27,7 +27,7 @@ button,select,input{font:inherit;font-size:16px;color:var(--ink)}:focus-visible{
 .main{display:grid;grid-template-columns:340px minmax(0,1fr);grid-template-areas:"ctl pic";gap:28px;align-items:start}
 .pic{grid-area:pic}.ctl{grid-area:ctl;background:var(--card);border:1px solid var(--line);padding:18px;border-radius:4px}
 @media(max-width:860px){.main{grid-template-columns:minmax(0,1fr);grid-template-areas:"pic" "ctl"}}
-.tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border:1px solid var(--ink);margin-bottom:14px}
+.tabs{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);border:1px solid var(--ink);margin-bottom:14px}
 .tabs button{min-height:44px;border:0;background:none;cursor:pointer;font-size:14px;font-weight:600;padding:4px}
 .tabs button+button{border-left:1px solid var(--ink)}.tabs button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
 label.f{display:block;margin:10px 0 0;font-size:14px;font-weight:600}
@@ -77,3 +77,5 @@ h2{font-size:clamp(22px,2.6vw,30px);line-height:1.15;margin-bottom:14px}
 .rb.ok{border-top-color:var(--teal)}.rb.bad{border-top-color:var(--claret)}
 .rb b{font-size:15px}.rb.ok b{color:var(--teal)}.rb.bad b{color:var(--claret)}
 .rb p{margin:6px 0 0;font-size:14px}
+.mkt{margin-left:auto}.brand{flex-wrap:wrap}
+.tabs button[hidden]{display:none}
