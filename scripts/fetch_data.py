@@ -28,7 +28,7 @@ UNIVERSE = ROOT / "data" / "universe.txt"
 ETFS = ["SPY", "QQQ", "EFA", "EEM", "VNQ", "TLT", "IEF", "SHY", "GLD", "DBC"]
 FIRST_MONTH = "2006-12"  # 모든 ETF가 상장된 이후(DBC 2006년 2월 상장)
 DOWNLOAD_START = "2006-11-01"
-SEC_UA = os.environ.get("SEC_USER_AGENT", "invest-simulation-web research (github.com/sharehousegirls)")
+SEC_UA = os.environ.get("SEC_USER_AGENT") or "invest-simulation-web sharehousegirls@users.noreply.github.com"
 
 
 # ---------------------------------------------------------------- 시세
@@ -209,6 +209,7 @@ def sec_get(url: str):
                 return r.json()
             if r.status_code == 404:
                 return None
+            print(f"  sec HTTP {r.status_code}: {url}", file=sys.stderr)
         except Exception as e:
             print(f"  sec retry {attempt + 1}: {e}", file=sys.stderr)
         time.sleep(1 + attempt * 2)
@@ -255,6 +256,8 @@ def main() -> int:
 
     names = {}
     tick_map = sec_get("https://www.sec.gov/files/company_tickers.json") or {}
+    if not tick_map:
+        print("경고: SEC 티커 목록을 받지 못해 재무 데이터 없이 진행합니다", file=sys.stderr)
     cik = {}
     for row in tick_map.values():
         cik[row["ticker"].upper()] = int(row["cik_str"])
@@ -287,6 +290,8 @@ def main() -> int:
         }
         print(f"  {t}: {sum(v is not None for v in px)} months, PER {sum(v is not None for v in stocks[t]['per'])}")
 
+    nf = sum(any(v is not None for v in x["per"]) for x in stocks.values())
+    print(f"재무 데이터가 있는 종목: {nf}/{len(stocks)}")
     data = build(months, etf_m, stocks)
     OUT.parent.mkdir(exist_ok=True)
     OUT.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")))

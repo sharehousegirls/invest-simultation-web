@@ -34,7 +34,7 @@ jobs:
         run: python tests/test_fetch.py
       - name: Fetch data
         env:
-          SEC_USER_AGENT: "invest-simulation-web data bot github.com/${{ github.repository }}"
+          SEC_USER_AGENT: "invest-simulation-web sharehousegirls@users.noreply.github.com"
         run: python scripts/fetch_data.py
       - name: Commit data
         run: |
