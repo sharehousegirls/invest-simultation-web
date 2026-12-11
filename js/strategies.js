@@ -2,7 +2,7 @@
 // 새 전략을 추가하려면 해당 분류 배열에 객체 하나를 넣으면 된다.
 import { D } from './data.js';
 import { sma, mom, rsi, vol, score13612, best, topN, rankOf } from './engine.js';
-import { rankAt, SCORE_FIELDS } from './scores.js';
+import { rankAt, SCORE_FIELDS, peg, graham, trend, factorScores } from './scores.js';
 
 const pA = { k: 'a', l: '대상 자산', type: 'asset', v: 'SPY' };
 const pReb = v => ({ k: 'reb', l: '리밸런싱 주기', type: 'sel', v, opts: [[1, '매월'], [3, '분기'], [6, '반기'], [12, '매년']] });
@@ -38,21 +38,38 @@ export const STRATEGIES = {
         else rows.forEach(r => (w[r[0]] = 1 / rows.length));
         return w;
       } },
-    { id: 'screen', needs: ['per','pbr','roe','bps','eps','debt','cap'], name: '조건 검색(스크리너)', desc: 'PER·PBR·ROE·BPS·EPS·부채비율·시가총액 조건을 모두 만족하는 종목만 남긴 뒤, 정렬 기준 상위 종목을 같은 비중으로 담습니다. 칸을 비우면 그 조건은 쓰지 않습니다.',
+    { id: 'screen', needs: ['per', 'pbr', 'roe', 'bps', 'eps', 'debt', 'cap', 'psr', 'fs', 'z'], name: '조건 검색(스크리너)', desc: 'PER·PBR·ROE·BPS·EPS·부채비율·시가총액 조건을 모두 만족하는 종목만 남긴 뒤, 정렬 기준 상위 종목을 같은 비중으로 담습니다. 칸을 비우면 그 조건은 쓰지 않습니다.',
       ps: [
         { k: 'perMax', l: 'PER 최대', v: 20, min: 0, max: 500, opt: true }, { k: 'pbrMax', l: 'PBR 최대', v: '', min: 0, max: 100, step: .1, opt: true },
         { k: 'roeMin', l: 'ROE 최소(%)', v: 10, min: -100, max: 200, opt: true }, { k: 'debtMax', l: '부채비율 최대(%)', v: '', min: 0, max: 2000, opt: true },
         { k: 'bpsMin', l: 'BPS 최소(달러)', v: '', min: 0, max: 10000, step: .1, opt: true }, { k: 'epsMin', l: 'EPS 최소(달러)', v: '', min: -1000, max: 10000, step: .1, opt: true },
         { k: 'capMin', l: '시가총액 최소(십억달러)', v: '', min: 0, max: 10000, opt: true },
+        { k: 'pegMax', l: 'PEG 최대(린치)', v: '', min: 0, max: 10, step: .1, opt: true }, { k: 'psrMax', l: 'PSR 최대(피셔)', v: '', min: 0, max: 100, step: .1, opt: true },
+        { k: 'grahamMax', l: '그레이엄 비율 최대', v: '', min: 0, max: 10, step: .1, opt: true }, { k: 'fsMin', l: 'F-스코어 최소(0~9)', v: '', min: 0, max: 9, opt: true },
+        { k: 'zMin', l: 'Z-스코어 최소(알트만)', v: '', min: -10, max: 20, step: .1, opt: true }, { k: 'rsMin', l: 'RS 레이팅 최소(1~99)', v: '', min: 1, max: 99, opt: true },
         { k: 'sort', l: '정렬 기준', type: 'sel', v: 'roe', opts: [['roe', 'ROE 높은 순'], ['per', 'PER 낮은 순'], ['pbr', 'PBR 낮은 순'], ['mom', '모멘텀(12-1) 높은 순'], ['cap', '시가총액 큰 순']] },
         pN, pReb(3)],
       fn: p => t => {
         const v = (src, k) => src[k]?.[t];
         const pass = k => (off(p.perMax) || v(D.PER, k) <= p.perMax) && (off(p.pbrMax) || v(D.PBR, k) <= p.pbrMax) && (off(p.roeMin) || v(D.ROE, k) >= p.roeMin)
-          && (off(p.debtMax) || v(D.DEBT, k) <= p.debtMax) && (off(p.bpsMin) || v(D.BPS, k) >= p.bpsMin) && (off(p.epsMin) || v(D.EPS, k) >= p.epsMin) && (off(p.capMin) || v(D.CAP, k) >= p.capMin);
+          && (off(p.debtMax) || v(D.DEBT, k) <= p.debtMax) && (off(p.bpsMin) || v(D.BPS, k) >= p.bpsMin) && (off(p.epsMin) || v(D.EPS, k) >= p.epsMin) && (off(p.capMin) || v(D.CAP, k) >= p.capMin)
+          && (off(p.pegMax) || peg(k, t) <= p.pegMax) && (off(p.psrMax) || v(D.PSR, k) <= p.psrMax) && (off(p.grahamMax) || graham(k, t) <= p.grahamMax)
+          && (off(p.fsMin) || v(D.FS, k) >= p.fsMin) && (off(p.zMin) || v(D.Z, k) >= p.zMin) && (off(p.rsMin) || factorScores(t)[k]?.rs >= p.rsMin);
         const sc = { roe: k => v(D.ROE, k), per: k => -pos(v(D.PER, k)), pbr: k => -pos(v(D.PBR, k)), mom: k => m121(k, t), cap: k => v(D.CAP, k) }[p.sort] || (k => v(D.ROE, k));
         return topN(k => (pass(k) ? sc(k) : NaN), t, p.n);
       } },
+    { id: 'magic', needs: ['ey', 'roc'], name: '마법공식 원조(그린블랫)', desc: '이익수익률(영업이익÷기업가치) 순위와 자본수익률(영업이익÷투하자본) 순위를 더해, 합계 순위가 가장 좋은 종목을 담습니다. 조엘 그린블랫의 원래 방식에 가깝게 계산했어요.', ps: [{ ...pN, v: 20 }, pReb(12)],
+      fn: p => t => { const a = rankOf((k, t) => D.EY[k]?.[t], t), b = rankOf((k, t) => D.ROC[k]?.[t], t); return topN(k => (k in a && k in b ? -(a[k] + b[k]) : NaN), t, p.n); } },
+    { id: 'fscore', needs: ['fs', 'pbr'], name: 'F-스코어 저PBR(피오트로스키)', desc: '재무 건전성 F-스코어(0~9)가 기준 이상인 종목 중 PBR이 가장 낮은 종목을 담습니다. 싼 주식 중 재무가 좋아지는 회사만 고르는 원래 연구 방식이에요.', ps: [{ k: 'fmin', l: 'F-스코어 최소', v: 7, min: 0, max: 9 }, pN, pReb(12)],
+      fn: p => t => topN((k, t) => (D.FS[k]?.[t] >= p.fmin ? -pos(D.PBR[k]?.[t]) : NaN), t, p.n) },
+    { id: 'graham', needs: ['per', 'pbr', 'z'], name: '그레이엄 가치', desc: '그레이엄 넘버(√(22.5×EPS×BPS)) 대비 주가가 가장 싼 종목을 담습니다. 파산 위험을 피하려고 Z-스코어가 기준 미만인 종목은 뺍니다.', ps: [{ k: 'zmin', l: 'Z-스코어 최소', v: 1.8, min: 0, max: 5, step: .1 }, pN, pReb(12)],
+      fn: p => t => topN((k, t) => { const z = D.Z[k]?.[t]; return Number.isFinite(z) && z < p.zmin ? NaN : -graham(k, t); }, t, p.n) },
+    { id: 'peg', needs: ['per', 'eps'], name: '저PEG(피터 린치)', desc: 'PER을 이익성장률로 나눈 PEG가 가장 낮은 종목을 담습니다. 린치는 PEG 1 이하를 성장 대비 싼 주식으로 봤어요.', ps: [{ k: 'gmin', l: 'EPS 성장률 최소(%)', v: 10, min: 0, max: 100 }, pN, pReb(3)],
+      fn: p => t => topN((k, t) => { const e0 = D.EPS[k]?.[t], e1 = D.EPS[k]?.[t - 12]; return e1 > 0 && (e0 / e1 - 1) * 100 >= p.gmin ? -peg(k, t) : NaN; }, t, p.n) },
+    { id: 'psr', needs: ['psr'], name: '저PSR(켄 피셔)', desc: '시가총액을 매출로 나눈 PSR이 가장 낮은 종목을 담습니다. 이익이 잠시 나빠도 매출 대비 싼 회사를 찾는 방법이에요.', ps: [pN, pReb(3)],
+      fn: p => t => topN((k, t) => -pos(D.PSR[k]?.[t]), t, p.n) },
+    { id: 'canslim', needs: [], name: 'RS 추세 추종(오닐·미너비니)', desc: '1년 주가 상승률이 상위권(RS 레이팅)이면서 미너비니 추세 조건(이동평균 정배열, 52주 고점 근처 등)을 많이 만족하는 종목을 담습니다.', ps: [{ k: 'rsmin', l: 'RS 레이팅 최소(1~99)', v: 80, min: 1, max: 99 }, { k: 'tmin', l: '추세 조건 최소(0~6)', v: 5, min: 0, max: 6 }, pN, pReb(1)],
+      fn: p => t => { const sc = factorScores(t); return topN((k, t) => (sc[k]?.rs >= p.rsmin && trend(k, t) >= p.tmin ? sc[k].rs : NaN), t, p.n); } },
     { id: 'roe', needs: ['roe'], name: '고ROE(우량주)', desc: '자기자본이익률(ROE)이 가장 높은 종목을 담습니다.', ps: [pN, pReb(3)], fn: p => t => topN((k, t) => D.ROE[k]?.[t], t, p.n) },
     { id: 'vm', needs: ['per'], name: '밸류+모멘텀 결합', desc: '저PER 순위와 모멘텀 순위를 더해 합산 순위가 높은 종목을 담습니다.', ps: [pN, pReb(3)],
       fn: p => t => { if (t < 12) return {}; const a = rankOf((k, t) => -pos(D.PER[k][t]), t), b = rankOf(m121, t); return topN(k => (k in a && k in b ? -(a[k] + b[k]) : NaN), t, p.n); } },

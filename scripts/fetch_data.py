@@ -26,7 +26,8 @@ ROOT = Path(__file__).resolve().parent.parent
 OUT_DIR = ROOT / "data" / "us"
 UNIVERSE = ROOT / "data" / "universe_us.csv"  # ticker,name,sector (자동 갱신, 실패 시 이 파일 사용)
 MULTI_CLASS = {"BRK-B", "BF-B"}
-FIELDS = {"per": 2, "pbr": 3, "roe": 1, "bps": 2, "eps": 2, "debt": 1, "cap": 2, "dy": 2}  # 필드: 소수 자리
+FIELDS = {"per": 2, "pbr": 3, "roe": 1, "bps": 2, "eps": 2, "debt": 1, "cap": 2, "dy": 2,
+          "psr": 2, "ey": 2, "roc": 1, "gpa": 1, "fs": 0, "z": 2, "bby": 2}  # 필드: 소수 자리
 
 ETFS = ["SPY", "QQQ", "EFA", "EEM", "VNQ", "TLT", "IEF", "SHY", "GLD", "DBC"]
 FIRST_MONTH = "2006-12"  # 모든 ETF가 상장된 이후(DBC 2006년 2월 상장)
@@ -220,6 +221,20 @@ def month_end(ym: str) -> str:
     return (nxt - dt.timedelta(days=1)).isoformat()
 
 
+US_EXT_TAGS = {  # 추가 재무 항목: (종류, 태그 후보)
+    "sales": ("annual", ["Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax", "SalesRevenueNet",
+                         "RevenueFromContractWithCustomerIncludingAssessedTax"]),
+    "op": ("annual", ["OperatingIncomeLoss"]),
+    "gp": ("annual", ["GrossProfit"]),
+    "cfo": ("annual", ["NetCashProvidedByUsedInOperatingActivities", "NetCashProvidedByUsedInOperatingActivitiesContinuingOperations"]),
+    "bb": ("annual", ["PaymentsForRepurchaseOfCommonStock"]),
+    "assets": ("instant", ["Assets"]),
+    "ca": ("instant", ["AssetsCurrent"]),
+    "cl": ("instant", ["LiabilitiesCurrent"]),
+    "re": ("instant", ["RetainedEarningsAccumulatedDeficit"]),
+}
+
+
 def fundamentals(facts: dict, months: list[str], raw: pd.Series, splits=None) -> dict[str, list]:
     """SEC companyfacts → 월별 재무 지표"""
     ni = annual_values(facts, ["NetIncomeLoss", "NetIncomeLossAvailableToCommonStockholdersBasic", "ProfitLoss",
@@ -230,16 +245,46 @@ def fundamentals(facts: dict, months: list[str], raw: pd.Series, splits=None) ->
         tot = dict((e, (f, v)) for f, e, v in instant_values(facts, ["LiabilitiesAndStockholdersEquity"]))
         eqd = dict((e, v) for f, e, v in eq)
         li = sorted((f, e, v - eqd[e]) for e, (f, v) in tot.items() if e in eqd)
-    return metrics(ni, eq, li, shares_values(facts), months, raw, splits=splits)
+    ext = {k: (annual_values if kind == "annual" else instant_values)(facts, tags) for k, (kind, tags) in US_EXT_TAGS.items()}
+    return metrics(ni, eq, li, shares_values(facts), months, raw, splits=splits, ext=ext)
+
+
+def at_end(series, end: str, day: str, tol: int = 20) -> float:
+    """기간 종료일이 end(±tol일)인 값 중 day까지 공시된 것"""
+    for filed, e, v in series:
+        if filed <= day and abs(_days(e, end)) <= tol:
+            return v
+    return math.nan
+
+
+def year_before(end: str) -> str:
+    d = dt.date.fromisoformat(end)
+    try:
+        return d.replace(year=d.year - 1).isoformat()
+    except ValueError:  # 2월 29일
+        return (d - dt.timedelta(days=365)).isoformat()
+
+
+EXT_FIELDS = ("psr", "ey", "roc", "gpa", "fs", "z", "bby")
 
 
 def metrics(ni, eq, li, sh, months: list[str], raw: pd.Series, cap_unit: float = 1e9,
-            splits: list[tuple[str, float]] | None = None) -> dict[str, list]:
+            splits: list[tuple[str, float]] | None = None, ext: dict | None = None) -> dict[str, list]:
     """공시 시계열[(공시일, 기간말, 값)] → 월별 지표.
-    per: 시가총액/연간 순이익, pbr: 시가총액/자본, roe: 순이익/자본(%),
-    bps·eps: 주당 순자산·주당 순이익, debt: 부채/자본(%), cap: 시가총액(cap_unit 단위)
+    기본: per·pbr·roe(%)·bps·eps·debt(%)·cap(cap_unit 단위)
+    확장(ext가 있을 때, 유명 투자자 지표):
+      psr  시가총액/매출 (켄 피셔)
+      ey   이익수익률 = 영업이익/기업가치(%) (그린블랫 마법공식), 기업가치 ≈ 시가총액 + 부채총계 - 유동자산
+      roc  자본수익률 = 영업이익/(자산총계-유동부채)(%) (그린블랫)
+      gpa  매출총이익/자산총계(%) (노비마크스)
+      fs   F-스코어 0~9 (피오트로스키), 확인 가능한 항목 비율로 환산, 6개 이상일 때만
+      z    Z-스코어 (알트만)
+      bby  자사주 매입 수익률 = 연간 자사주 매입액/시가총액(%) — 배당수익률과 더하면 주주수익률(메브 페이버)
     """
-    out: dict[str, list] = {k: [] for k in ("per", "pbr", "roe", "bps", "eps", "debt", "cap")}
+    ext = ext or {}
+    E = {k: ext.get(k, []) for k in ("sales", "op", "gp", "cfo", "bb", "assets", "ca", "cl", "re")}
+    keys = ("per", "pbr", "roe", "bps", "eps", "debt", "cap") + EXT_FIELDS
+    out: dict[str, list] = {k: [] for k in keys}
     ok = lambda v: v == v  # NaN 아님
     for ym in months:
         d = month_end(ym)
@@ -255,12 +300,56 @@ def metrics(ni, eq, li, sh, months: list[str], raw: pd.Series, cap_unit: float =
         per = mc / n if ok(mc) and ok(n) and n > 0 else None
         pbr = mc / e if ok(mc) and ok(e) and e > 0 else None
         # 주식수 단위 오류 등으로 생긴 비정상 값은 버린다
-        out["per"].append(per if per is None or 0.5 <= per <= 2000 else None)
-        out["pbr"].append(pbr if pbr is None or 0.02 <= pbr <= 500 else None)
+        bad = (per is not None and not 0.5 <= per <= 2000) or (pbr is not None and not 0.02 <= pbr <= 500)
+        out["per"].append(None if bad else per)
+        out["pbr"].append(None if bad else pbr)
         out["roe"].append(n / e * 100 if ok(n) and ok(e) and e > 0 else None)
         out["bps"].append(e / s if ok(e) and ok(s) and s > 0 else None)
         out["eps"].append(n / s if ok(n) and ok(s) and s > 0 else None)
         out["debt"].append(l / e * 100 if ok(l) and ok(e) and e > 0 else None)
+
+        # ---- 확장 지표: 최근 연간 결산(순이익 기준일) 시점의 값으로 계산
+        ne, _ = asof_full(ni, d)
+        if not ne or bad or not ok(mc):
+            for k in EXT_FIELDS:
+                out[k].append(None)
+            continue
+        cur = {k: at_end(v, ne, d) for k, v in E.items()}
+        prv = {k: at_end(v, year_before(ne), d) for k, v in E.items()}
+        n0, n1 = at_end(ni, ne, d), at_end(ni, year_before(ne), d)
+        l0, l1 = at_end(li, ne, d), at_end(li, year_before(ne), d)
+        A, A1 = cur["assets"], prv["assets"]
+        sales, op = cur["sales"], cur["op"]
+        out["psr"].append(mc / sales if ok(sales) and sales > 0 else None)
+        ev = mc + (l0 if ok(l0) else 0) - (cur["ca"] if ok(cur["ca"]) else 0)
+        out["ey"].append(op / ev * 100 if ok(op) and ok(l0) and ev > 0 else None)
+        cap_emp = A - cur["cl"] if ok(A) and ok(cur["cl"]) else math.nan
+        out["roc"].append(op / cap_emp * 100 if ok(op) and ok(cap_emp) and cap_emp > 0 else None)
+        out["gpa"].append(cur["gp"] / A * 100 if ok(cur["gp"]) and ok(A) and A > 0 else None)
+        # F-스코어: 확인 가능한 검사만 채점
+        tests = []
+        roa0 = n0 / A if ok(n0) and ok(A) and A > 0 else math.nan
+        roa1 = n1 / A1 if ok(n1) and ok(A1) and A1 > 0 else math.nan
+        if ok(roa0): tests.append(roa0 > 0)
+        if ok(cur["cfo"]): tests.append(cur["cfo"] > 0)
+        if ok(roa0) and ok(roa1): tests.append(roa0 > roa1)
+        if ok(cur["cfo"]) and ok(n0): tests.append(cur["cfo"] > n0)
+        if ok(l0) and ok(l1) and ok(A) and ok(A1) and A > 0 and A1 > 0: tests.append(l0 / A < l1 / A1)
+        if all(ok(x) for x in (cur["ca"], cur["cl"], prv["ca"], prv["cl"])) and cur["cl"] > 0 and prv["cl"] > 0:
+            tests.append(cur["ca"] / cur["cl"] > prv["ca"] / prv["cl"])
+        s0, s1 = asof(sh, d), asof(sh, year_before(d))
+        if ok(s0) and ok(s1) and s1 > 0: tests.append(s0 <= s1 * 1.02)
+        if all(ok(x) for x in (cur["gp"], sales, prv["gp"], prv["sales"])) and sales > 0 and prv["sales"] > 0:
+            tests.append(cur["gp"] / sales > prv["gp"] / prv["sales"])
+        if all(ok(x) for x in (sales, prv["sales"], A, A1)) and A > 0 and A1 > 0:
+            tests.append(sales / A > prv["sales"] / A1)
+        out["fs"].append(round(sum(tests) / len(tests) * 9) if len(tests) >= 6 else None)
+        # Z-스코어
+        if all(ok(x) for x in (A, cur["ca"], cur["cl"], cur["re"], op, sales, l0)) and A > 0 and l0 > 0:
+            out["z"].append(1.2 * (cur["ca"] - cur["cl"]) / A + 1.4 * cur["re"] / A + 3.3 * op / A + 0.6 * mc / l0 + 1.0 * sales / A)
+        else:
+            out["z"].append(None)
+        out["bby"].append(cur["bb"] / mc * 100 if ok(cur["bb"]) and cur["bb"] >= 0 else None)
     return out
 
 

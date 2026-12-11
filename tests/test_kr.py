@@ -21,7 +21,7 @@ def test_parse_multi_prefers_consolidated():
         {"corp_code": "002", "fs_div": "OFS", "account_nm": "자본총계", "thstrm_amount": "-"},
     ]
     d = kr.parse_multi(rows)
-    assert d["001"] == {"ni": 2000.0, "eq": 10000.0, "li": 5000.0}
+    assert d["001"] == {"ni": 2000.0, "eq": 10000.0, "li": 5000.0}  # 연결 우선
     assert d["002"] == {"ni": -300.0}
 
 
@@ -63,6 +63,30 @@ def test_split_after_report_adjusts_shares():
     f = fd.metrics(ni, [], [], sh, ["2018-04", "2018-06"], raw, splits=[("2018-05-04", 50.0)])
     assert math.isclose(f["cap"][0], 250000.0) and math.isclose(f["cap"][1], 250000.0)  # 250조원 유지
     assert math.isclose(f["per"][1], 250.0)
+
+
+def test_parse_multi_extended_accounts():
+    rows = [{"corp_code": "003", "fs_div": "CFS", "account_nm": n, "thstrm_amount": v} for n, v in [
+        ("자산총계", "100"), ("유동자산", "40"), ("유동부채", "20"), ("이익잉여금", "30"), ("영업수익", "80"), ("영업이익(손실)", "12"), ("당기순이익", "8")]]
+    assert kr.parse_multi(rows)["003"] == {"assets": 100.0, "ca": 40.0, "cl": 20.0, "re": 30.0, "sales": 80.0, "op": 12.0, "ni": 8.0}
+
+
+def test_investor_metrics():
+    # 2019·2020 연간값, 2021-04 시점: 시가총액 1000(십억 단위 계산 위해 cap_unit=1)
+    y = lambda yr, v: (kr.avail(yr), f"{yr}-12-31", v)
+    ni = [y(2019, 50), y(2020, 80)]; eq = [y(2019, 400), y(2020, 500)]; li = [y(2019, 300), y(2020, 250)]
+    sh = [y(2019, 10), y(2020, 10)]
+    ext = {"assets": [y(2019, 700), y(2020, 750)], "ca": [y(2019, 200), y(2020, 300)], "cl": [y(2019, 150), y(2020, 120)],
+           "re": [y(2020, 200)], "sales": [y(2019, 900), y(2020, 1000)], "op": [y(2020, 100)]}
+    f = fd.metrics(ni, eq, li, sh, ["2021-04"], pd.Series({"2021-04": 100.0}), cap_unit=1, ext=ext)
+    assert math.isclose(f["psr"][0], 1.0)                     # 1000/1000
+    assert math.isclose(f["ey"][0], 100 / (1000 + 250 - 300) * 100)
+    assert math.isclose(f["roc"][0], 100 / (750 - 120) * 100)
+    z = 1.2 * 180 / 750 + 1.4 * 200 / 750 + 3.3 * 100 / 750 + 0.6 * 1000 / 250 + 1.0 * 1000 / 750
+    assert math.isclose(f["z"][0], z)
+    # F-스코어 검사: ROA>0, ROA 증가, 부채비율 감소, 유동비율 증가, 주식수 유지, 자산회전율 증가 = 6/6 → 9
+    assert f["fs"][0] == 9
+    assert f["gpa"][0] is None and f["bby"][0] is None  # 매출총이익·자사주 정보 없음
 
 
 if __name__ == "__main__":
