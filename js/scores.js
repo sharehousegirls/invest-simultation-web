@@ -55,6 +55,8 @@ export function factorScores(t, bySector = false) {
   for (const k of keys) {
     const s = {};
     for (const [f, ps] of Object.entries(PARTS)) {
+      // 가치 점수는 PER·PBR 중 하나는 있어야 함(배당수익률만으로 가치를 판단하지 않음)
+      if (f === 'value' && !Number.isFinite(part.ep[k]) && !Number.isFinite(part.bp[k])) { s[f] = NaN; continue; }
       const xs = ps.map(p => part[p][k]).filter(Number.isFinite);
       s[f] = xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : NaN;
     }
@@ -78,10 +80,11 @@ export function composite(s, w) {
 }
 
 // 시가총액 상위 p% 종목 집합
+// p > 0: 상위 p%, p < 0: 하위 |p|%
 export function capTop(t, p) {
-  if (!(p > 0 && p < 100)) return null;
-  const a = D.SK.map(k => [k, v(D.CAP, k, t)]).filter(x => Number.isFinite(x[1])).sort((x, y) => y[1] - x[1]);
-  return new Set(a.slice(0, Math.max(1, Math.round(a.length * p / 100))).map(x => x[0]));
+  if (!(p && Math.abs(p) < 100)) return null;
+  const a = D.SK.map(k => [k, v(D.CAP, k, t)]).filter(x => Number.isFinite(x[1])).sort((x, y) => (p > 0 ? y[1] - x[1] : x[1] - y[1]));
+  return new Set(a.slice(0, Math.max(1, Math.round(a.length * Math.abs(p) / 100))).map(x => x[0]));
 }
 
 // 조건 통과 종목과 종합점수 목록 (점수 높은 순)

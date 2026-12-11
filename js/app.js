@@ -5,6 +5,15 @@ import { FACTORS, SCORE_FIELDS, factorScores, rankAt, composite } from './scores
 
 // 점수 조합 전략 설정(기본값)
 const MULTI0 = { w: { value: 1, growth: 1, quality: 1, safety: 1, momentum: 1, dividend: 0 }, min: {}, bySector: false, capPct: '', n: 10, wt: 'eq', reb: 1 };
+// 유명 퀀트 전략을 점수 가중치로 근사한 프리셋
+const PRESETS = [
+  { l: '마법공식(그린블랫): 싸고 돈 잘 버는 기업', w: { value: 1, quality: 1 }, n: 20, reb: 12 },
+  { l: '퀄리티 모멘텀: 우량주 중 오르는 종목', w: { quality: 1, momentum: 1 }, n: 15, reb: 3 },
+  { l: '저평가 성장(GARP): 성장하는데 아직 싼 기업', w: { growth: 2, value: 1 }, n: 15, reb: 3 },
+  { l: '배당 안정: 배당 많고 덜 흔들리는 종목', w: { dividend: 2, safety: 1 }, n: 20, reb: 12 },
+  { l: '소형 가치: 시총 하위 30%의 저평가주', w: { value: 2, momentum: 1 }, n: 20, reb: 3, capPct: -30 },
+  { l: '올라운드: 여섯 점수 고르게', w: { value: 1, growth: 1, quality: 1, safety: 1, momentum: 1, dividend: 1 }, n: 20, reb: 3 },
+];
 const multiCfg = () => { const m = vals.multi || {}; return { ...MULTI0, ...m, w: { ...MULTI0.w, ...(m.w || {}) }, min: { ...(m.min || {}) } }; };
 
 const $ = id => document.getElementById(id);
@@ -95,12 +104,13 @@ function univAllow() {
 }
 function multiPanel() {
   const c = multiCfg(), opt = (arr, cur) => arr.map(([v, l]) => `<option value="${v}"${String(cur) === String(v) ? ' selected' : ''}>${l}</option>`).join('');
-  return `<table class="mf"><thead><tr><th>점수</th><th>가중치</th><th>최소 점수</th></tr></thead><tbody>${FACTORS.map(f => `<tr title="${f.d}">
+  return `<label class="f preset">유명 전략 불러오기<select data-preset="1"><option value="">직접 설정</option>${PRESETS.map((p, i) => `<option value="${i}">${p.l}</option>`).join('')}</select></label>
+  <table class="mf"><thead><tr><th>점수</th><th>가중치</th><th>최소 점수</th></tr></thead><tbody>${FACTORS.map(f => `<tr title="${f.d}">
       <td>${f.l}<span class="small"> ${f.d}</span></td>
       <td><select data-mw="${f.k}" aria-label="${f.l} 가중치">${opt([0, 1, 2, 3, 4, 5].map(x => [x, x ? '×' + x : '안 씀']), c.w[f.k])}</select></td>
       <td><input type="number" data-mm="${f.k}" min="0" max="100" step="5" value="${c.min[f.k] ?? ''}" placeholder="없음" aria-label="${f.l} 최소 점수" inputmode="numeric"></td></tr>`).join('')}</tbody></table>
     <label class="f">비교 범위<select data-mo="bySector">${opt([['', '전체 종목과 비교'], ['1', D.market === 'kr' ? '같은 시장(코스피·코스닥) 안에서 비교' : '같은 업종 안에서 비교']], c.bySector ? '1' : '')}</select></label>
-    <div class="row2"><label class="f">시가총액 범위<select data-mo="capPct">${opt([['', '전체'], [10, '상위 10%'], [20, '상위 20%'], [30, '상위 30%'], [50, '상위 50%']], c.capPct)}</select></label>
+    <div class="row2"><label class="f">시가총액 범위<select data-mo="capPct">${opt([['', '전체'], [10, '상위 10%'], [20, '상위 20%'], [30, '상위 30%'], [50, '상위 50%'], [-50, '하위 50%'], [-30, '하위 30%']], c.capPct)}</select></label>
     <label class="f">보유 종목 수<select data-mo="n">${opt([3, 5, 7, 10, 15, 20, 30].map(x => [x, x + '개']), c.n)}</select></label></div>
     <div class="row2"><label class="f">비중<select data-mo="wt">${opt([['eq', '똑같이'], ['score', '점수 높을수록 많이']], c.wt)}</select></label>
     <label class="f">리밸런싱<select data-mo="reb">${opt([[1, '매월'], [3, '분기'], [6, '반기'], [12, '매년']], c.reb)}</select></label></div>`;
@@ -146,12 +156,16 @@ async function compute() {
   if (b <= a) { b = a + 1; const opts = [...$('y1').options].map(o => +o.value); if (!opts.includes(b)) { b = opts.at(-1); } $('y1').value = b; }
   const s = idxDec(a), e = D.dates.reduce((m, d, i) => (d[0] <= b ? i : m), s + 1);
   const fee = Math.max(0, +$('fee').value || 0) / 100, cap = Math.max(1, +$('cap').value || 1000), bm = $('bm').value;
-  const r0 = run(me.wf(), s, e, me.reb, fee);
+  const dca = Math.max(0, +$('dca').value || 0), tlog = [];
+  const r0 = run(me.wf(), s, e, me.reb, fee, tlog);
   const series = [{ name: me.name, eq: r0.eq, col: 'var(--teal)', w: 3 }];
   pins.forEach((p, i) => series.push({ name: p.name, eq: run(p.wf(), s, e, p.reb, fee).eq, col: COL[i], w: 2, pin: i }));
   series.push({ name: '벤치마크 ' + bm, eq: run(() => ({ [bm]: 1 }), s, e, 1, 0).eq, col: 'var(--gray)', w: 2, dash: 1 });
-  last = { s, e, cap, series };
-  draw(); table(); heat(series[0].eq, s); holdings(r0.last, e);
+  // 적립식: 매달 말 수익 반영 후 dca만큼 추가 → 평가액(만원)
+  for (const se of series) { const m = [cap]; for (let i = 1; i < se.eq.length; i++) m.push(m[i - 1] * se.eq[i] / se.eq[i - 1] + dca); se.money = m; }
+  const invested = Array.from({ length: series[0].eq.length }, (_, i) => cap + dca * i);
+  last = { s, e, cap, dca, invested, series };
+  draw(); drawDD(); table(); heat(series[0].eq, s); holdings(r0.last, e); trades(tlog);
   robust(me, s, e, fee, bm, series[0].eq, series.at(-1).eq);
   board(me, e, my);
   $('head').textContent = me.name;
@@ -162,40 +176,78 @@ function draw() {
   if (!last) return;
   const svg = $('svg'), W = svg.clientWidth, H = svg.clientHeight;
   if (!W) return;
-  const { s, series } = last, n = series[0].eq.length - 1, nar = W < 520;
-  const L = nar ? 50 : 58, Rt = nar ? 10 : 16, T = 14, B = 30, all = series.flatMap(x => x.eq);
+  const { s, series, dca, invested, cap } = last, n = series[0].eq.length - 1, nar = W < 520;
+  const val = se => (dca ? se.money : se.eq), lab = v => (dca ? fmtW(v) : pct(v - 1, 0));
+  const L = nar ? 54 : 66, Rt = nar ? 10 : 16, T = 14, B = 30, all = series.flatMap(val).concat(dca ? invested : []);
   const lo = Math.min(...all), hi = Math.max(...all), f = v => (logY ? Math.log(v) : v);
   const pad = (f(hi) - f(lo)) * .05 || .05, yl = f(lo) - pad, yh = f(hi) + pad;
   const X = i => L + (W - L - Rt) * i / n, Y = v => T + (H - T - B) * (1 - (f(v) - yl) / (yh - yl));
   let g = '';
-  const ticks = logY ? [.25, .5, .75, 1, 1.5, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64].filter(v => v >= lo && v <= hi) : Array.from({ length: 6 }, (_, i) => lo + (hi - lo) * i / 5);
-  for (const v of ticks) { const y = Y(v); g += `<line x1="${L}" x2="${W - Rt}" y1="${y}" y2="${y}" stroke="var(--line)"/><text x="${L - 6}" y="${y + 4}" text-anchor="end" font-size="12" fill="var(--mute)">${pct(v - 1, 0)}</text>`; }
-  if (lo <= 1 && hi >= 1) g += `<line x1="${L}" x2="${W - Rt}" y1="${Y(1)}" y2="${Y(1)}" stroke="var(--ink)"/>`;
+  const nice = x => { const p = 10 ** Math.floor(Math.log10(x)), m = x / p; return (m < 1.5 ? 1 : m < 3.5 ? 2 : m < 7.5 ? 5 : 10) * p; };
+  const ticks = dca ? [...new Set(Array.from({ length: 5 }, (_, i) => nice(logY ? Math.exp(yl + (yh - yl) * (i + .5) / 5) : Math.max(1, lo + (hi - lo) * (i + .5) / 5))))].filter(v => v >= lo && v <= hi)
+    : logY ? [.25, .5, .75, 1, 1.5, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64].filter(v => v >= lo && v <= hi) : Array.from({ length: 6 }, (_, i) => lo + (hi - lo) * i / 5);
+  for (const v of ticks) { const y = Y(v); g += `<line x1="${L}" x2="${W - Rt}" y1="${y}" y2="${y}" stroke="var(--line)"/><text x="${L - 6}" y="${y + 4}" text-anchor="end" font-size="12" fill="var(--mute)">${lab(v)}</text>`; }
+  if (!dca && lo <= 1 && hi >= 1) g += `<line x1="${L}" x2="${W - Rt}" y1="${Y(1)}" y2="${Y(1)}" stroke="var(--ink)"/>`;
+  if (dca) g += `<path d="${invested.map((v, i) => (i ? 'L' : 'M') + X(i).toFixed(1) + ',' + Y(v).toFixed(1)).join('')}" fill="none" stroke="var(--ink)" stroke-width="1.5" stroke-dasharray="2 3"/>`;
   const yrs = n / 12, stp = nar ? (yrs > 12 ? 5 : 3) : (yrs > 12 ? 2 : 1);
   for (let i = 0; i <= n; i++) {
     const [y, m] = D.dates[s + i]; if (m !== 12 || (y + 1) % stp) continue;
     g += `<text x="${X(i)}" y="${H - 8}" text-anchor="middle" font-size="12" fill="var(--mute)">${nar ? "'" + String(y + 1).slice(2) : y + 1}</text>`;
   }
-  for (const se of [...series].reverse()) g += `<path d="${se.eq.map((v, i) => (i ? 'L' : 'M') + X(i).toFixed(1) + ',' + Y(v).toFixed(1)).join('')}" fill="none" stroke="${se.col}" stroke-width="${se.w}" ${se.dash ? 'stroke-dasharray="5 4"' : ''} stroke-linejoin="round"/>`;
+  for (const se of [...series].reverse()) g += `<path d="${val(se).map((v, i) => (i ? 'L' : 'M') + X(i).toFixed(1) + ',' + Y(v).toFixed(1)).join('')}" fill="none" stroke="${se.col}" stroke-width="${se.w}" ${se.dash ? 'stroke-dasharray="5 4"' : ''} stroke-linejoin="round"/>`;
   g += `<line id="vl" y1="${T}" y2="${H - B}" stroke="var(--ink)" opacity="0"/>`;
   svg.innerHTML = g;
-  $('legend').innerHTML = series.map(se => `<span><b style="background:${se.col}"></b>${esc(se.name)}${se.pin != null ? ` <button type="button" data-un="${se.pin}" aria-label="고정 해제">✕</button>` : ''}</span>`).join('');
+  $('legend').innerHTML = (dca ? '<span><b style="background:var(--ink);height:2px"></b>투자 원금</span>' : '') + series.map(se => `<span><b style="background:${se.col}"></b>${esc(se.name)}${se.pin != null ? ` <button type="button" data-un="${se.pin}" aria-label="고정 해제">✕</button>` : ''}</span>`).join('');
   svg.onpointermove = ev => {
     const r = svg.getBoundingClientRect(), i = Math.max(0, Math.min(n, Math.round((ev.clientX - r.left - L) / (W - L - Rt) * n))), [y, m] = D.dates[s + i];
     const vl = $('vl'); vl.setAttribute('x1', X(i)); vl.setAttribute('x2', X(i)); vl.setAttribute('opacity', .4);
     const tip = $('tip'); tip.style.display = 'block';
-    tip.innerHTML = `<b>${y}년 ${m}월말</b><br>` + series.map(se => `<span style="color:${se.col}">■</span> ${fmtW(last.cap * se.eq[i])} <span class="small">${pct(se.eq[i] - 1, 0)}</span>`).join('<br>');
+    tip.innerHTML = `<b>${y}년 ${m}월말</b>${dca ? ` <span class="small">원금 ${fmtW(invested[i])}</span>` : ''}<br>` + series.map(se => `<span style="color:${se.col}">■</span> ${fmtW(dca ? se.money[i] : cap * se.eq[i])} <span class="small">${pct(dca ? se.money[i] / invested[i] - 1 : se.eq[i] - 1, 0)}</span>`).join('<br>');
     tip.style.left = Math.max(4, Math.min(ev.clientX - r.left + 14, W - tip.offsetWidth - 4)) + 'px'; tip.style.top = '12px';
   };
   svg.onpointerleave = () => { $('tip').style.display = 'none'; $('vl')?.setAttribute('opacity', 0); };
 }
 const ro = new ResizeObserver(draw); ro.observe($('svg'));
 
+function drawDD() {
+  if (!last) return;
+  const svg = $('ddsvg'), W = svg.clientWidth, H = svg.clientHeight;
+  if (!W) return;
+  const { series } = last, n = series[0].eq.length - 1, nar = W < 520, L = nar ? 54 : 66, Rt = nar ? 10 : 16, T = 6, B = 8;
+  const dds = series.map(se => { let pk = 0; return se.eq.map(v => { pk = Math.max(pk, v); return v / pk - 1; }); });
+  const lo = Math.min(-.05, ...dds.flat()), X = i => L + (W - L - Rt) * i / n, Y = v => T + (H - T - B) * (v / lo);
+  let g = '';
+  for (const v of [0, lo / 2, lo]) { const y = Y(v); g += `<line x1="${L}" x2="${W - Rt}" y1="${y}" y2="${y}" stroke="var(--line)"/><text x="${L - 6}" y="${y + 4}" text-anchor="end" font-size="12" fill="var(--mute)">${pct(v, 0)}</text>`; }
+  [...series].reverse().forEach((se, j) => {
+    const dd = dds[series.length - 1 - j], d = dd.map((v, i) => (i ? 'L' : 'M') + X(i).toFixed(1) + ',' + Y(v).toFixed(1)).join('');
+    g += se === series[0] ? `<path d="${d}L${X(n)},${Y(0)}L${X(0)},${Y(0)}Z" fill="${se.col}" opacity=".18"/><path d="${d}" fill="none" stroke="${se.col}" stroke-width="1.5"/>`
+      : `<path d="${d}" fill="none" stroke="${se.col}" stroke-width="1.2" ${se.dash ? 'stroke-dasharray="4 3"' : ''}/>`;
+  });
+  svg.innerHTML = g;
+}
+const ro2 = new ResizeObserver(drawDD); ro2.observe($('ddsvg'));
+
+// 리밸런싱 매매 내역
+function trades(log) {
+  const rows = [];
+  for (let i = log.length - 1; i >= 0 && rows.length < 36; i--) {
+    const [t, w] = log[i], prev = i ? log[i - 1][1] : {};
+    const has = x => Object.keys(x).filter(k => x[k] > .0001);
+    const now = has(w), was = new Set(has(prev)), nowS = new Set(now);
+    const buy = now.filter(k => !was.has(k)), sell = [...was].filter(k => !nowS.has(k));
+    if (!buy.length && !sell.length) continue;
+    const [y, m] = D.dates[t], nm = k => `${esc(k)}${D.SK.length && D.NAME[k] && !D.ETF.includes(k) ? ' ' + esc(D.NAME[k]) : ''}`;
+    rows.push(`<tr><td>${y}.${String(m).padStart(2, '0')}</td><td class="buy">${buy.map(nm).join(', ') || '–'}</td><td class="sell">${sell.map(nm).join(', ') || '–'}</td><td class="num">${now.length}</td></tr>`);
+  }
+  $('trades').innerHTML = rows.length ? `<table class="trades"><thead><tr><th>월말</th><th>산 종목</th><th>판 종목</th><th>보유 수</th></tr></thead><tbody>${rows.join('')}</tbody></table>`
+    : '<p class="small">보유 자산이 바뀐 적이 없어요(비중만 원래대로 맞춤).</p>';
+}
+
 function table() {
-  const { s, cap, series } = last, ss = series.map(x => stats(x.eq, s));
-  const rows = [['최종 금액', x => fmtW(cap * x.fin), 'fin'], ['CAGR', x => pct(x.cagr), 'cagr'], ['MDD', x => pct(x.mdd), 'mdd'], ['샤프지수', x => x.sharpe.toFixed(2), 'sharpe'], ['연 변동성', x => (x.vol * 100).toFixed(1) + '%', 'vol', 1], ['최고의 해', x => `${pct(x.bestY)} (${x.bestYr}년)`, 'bestY'], ['최악의 해', x => `${pct(x.worstY)} (${x.worstYr}년)`, 'worstY']];
+  const { s, cap, series, dca, invested } = last, ss = series.map(x => ({ ...stats(x.eq, s), money: x.money.at(-1) }));
+  const rows = [...(dca ? [['투자 원금', () => fmtW(invested.at(-1)), 'inv'], ['최종 평가액', x => fmtW(x.money), 'money'], ['수익률(원금 대비)', x => pct(x.money / invested.at(-1) - 1), 'money']] : [['최종 금액', x => fmtW(cap * x.fin), 'fin']]), ['CAGR', x => pct(x.cagr), 'cagr'], ['MDD', x => pct(x.mdd), 'mdd'], ['샤프지수', x => x.sharpe.toFixed(2), 'sharpe'], ['연 변동성', x => (x.vol * 100).toFixed(1) + '%', 'vol', 1], ['최고의 해', x => `${pct(x.bestY)} (${x.bestYr}년)`, 'bestY'], ['최악의 해', x => `${pct(x.worstY)} (${x.worstYr}년)`, 'worstY']];
   $('stats').innerHTML = `<thead><tr><th>지표</th>${series.map(x => `<th><span style="color:${x.col}">■</span> ${esc(x.name)}</th>`).join('')}</tr></thead><tbody>` +
-    rows.map(([l, f, k, low]) => { const vs = ss.map(x => x[k]), bst = low ? Math.min(...vs) : Math.max(...vs); return `<tr><td>${l}</td>${ss.map(x => `<td class="num${x[k] === bst && ss.length > 1 ? ' good' : ''}">${f(x)}</td>`).join('')}</tr>`; }).join('') + '</tbody>';
+    rows.map(([l, f, k, low]) => { const vs = ss.map(x => x[k] ?? 0), bst = low ? Math.min(...vs) : Math.max(...vs); return `<tr><td>${l}</td>${ss.map(x => `<td class="num${x[k] === bst && ss.length > 1 ? ' good' : ''}">${f(x)}</td>`).join('')}</tr>`; }).join('') + '</tbody>';
 }
 
 // 강건성 점검 (backtest-expert 방법론: 비용 가중, 파라미터 고원, 기간 분할, 연도별 일관성)
@@ -293,6 +345,11 @@ function bind() {
     if (t.id === 'sel') { cur[cat] = t.value; renderCtl(); compute(); return; }
     if (t.dataset.p) { const id = strat().id; (vals[id] = vals[id] || {})[t.dataset.p] = t.value; }
     if (t.dataset.univ) vals['__univ_' + D.market] = t.value;
+    if (t.dataset.preset) {
+      const p = PRESETS[+t.value]; if (!p) return;
+      vals.multi = { ...MULTI0, w: { value: 0, growth: 0, quality: 0, safety: 0, momentum: 0, dividend: 0, ...p.w }, min: {}, n: p.n, reb: p.reb, capPct: p.capPct ?? '', bySector: false, wt: 'eq' };
+      renderCtl(); compute(); return;
+    }
     if (t.dataset.mw || t.dataset.mm || t.dataset.mo) {
       const m = vals.multi = multiCfg();
       if (t.dataset.mw) m.w[t.dataset.mw] = +t.value;
