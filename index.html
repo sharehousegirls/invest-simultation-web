@@ -22,6 +22,8 @@
       <div class="seg" role="group" aria-label="세로축"><button id="lin" aria-pressed="false">선형</button><button id="log" aria-pressed="true">로그</button></div>
     </div>
     <div class="fig" id="fig"><svg id="svg" role="img" aria-label="누적 수익률 그래프"></svg><div id="tip"></div></div>
+    <p class="small ddlab">고점 대비 하락폭(낙폭)</p>
+    <div class="fig dd" id="ddfig"><svg id="ddsvg" role="img" aria-label="낙폭 그래프"></svg></div>
     <p class="small" id="srcline">데이터를 불러오는 중…</p>
   </div>
 
@@ -40,6 +42,7 @@
       <label class="f">초기 자금(만원)<input id="cap" type="number" min="10" step="10" value="1000" inputmode="numeric"></label>
       <label class="f">매매 비용(%)<input id="fee" type="number" min="0" max="2" step="0.05" value="0.1" inputmode="decimal"></label>
     </div>
+    <label class="f">매달 추가 투자(만원)<input id="dca" type="number" min="0" step="10" value="0" inputmode="numeric" placeholder="0이면 한 번에 투자"></label>
     <label class="f">비교 기준(벤치마크)<select id="bm"></select></label>
     <div class="btns"><button type="button" class="btn pri" id="pin">이 전략 고정해서 비교</button><button type="button" class="btn" id="reset">초기화</button></div>
     <p class="small" style="margin:8px 0 0">고정은 최대 3개까지. 조건을 바꾸면 그래프가 바로 다시 그려집니다.</p>
@@ -68,6 +71,12 @@
   <p class="small" id="boardnote" style="margin-top:-6px"></p>
   <div class="scroll" id="board"></div>
   <p class="small">점수는 그 달 비교 대상 종목 안에서의 백분위예요(100점 = 가장 좋음). 가치: PER·PBR·배당수익률 · 성장: EPS·BPS 1년 증가율 · 수익성: ROE · 안정성: 부채비율·변동성 · 모멘텀: 3·6·12개월 상승률(최근 1개월 제외) · 배당: 배당수익률</p>
+</div></section>
+
+<section class="band" style="padding-top:0"><div class="in">
+  <h2>리밸런싱 매매 내역</h2>
+  <p class="small" style="margin-top:-6px">리밸런싱 때마다 새로 산 종목과 판 종목이에요(최근 순).</p>
+  <div class="scroll" id="trades"></div>
 </div></section>
 
 <section class="band" style="padding-top:0"><div class="in">

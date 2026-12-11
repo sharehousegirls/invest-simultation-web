@@ -39,7 +39,7 @@ export const rankOf = (f, t) => {
 };
 
 // wf(t) → {자산: 비중}. s~e 구간을 월 단위로 돌린다. reb: 리밸런싱 주기(개월), fee: 매매 비용 비율
-export function run(wf, s, e, reb, fee) {
+export function run(wf, s, e, reb, fee, log = null) {
   let w = {}, v = 1;
   const eq = [1];
   for (let t = s; t < e; t++) {
@@ -49,6 +49,7 @@ export function run(wf, s, e, reb, fee) {
       let to = 0;
       for (const k of new Set([...Object.keys(w), ...Object.keys(nw)])) to += Math.abs((nw[k] || 0) - (w[k] || 0));
       c = to * fee;
+      if (log) log.push([t, { ...nw }]);
       w = { ...nw };
     }
     let r = 0;
