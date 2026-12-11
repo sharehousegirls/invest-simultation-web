@@ -25,7 +25,7 @@ ROOT = Path(__file__).resolve().parent.parent
 OUT_DIR = ROOT / "data" / "us"
 UNIVERSE = ROOT / "data" / "universe_us.csv"  # ticker,name,sector (자동 갱신, 실패 시 이 파일 사용)
 MULTI_CLASS = {"BRK-B", "BF-B"}
-FIELDS = {"per": 2, "pbr": 3, "roe": 1, "bps": 2, "eps": 2, "debt": 1, "cap": 2}  # 필드: 소수 자리
+FIELDS = {"per": 2, "pbr": 3, "roe": 1, "bps": 2, "eps": 2, "debt": 1, "cap": 2, "dy": 2}  # 필드: 소수 자리
 
 ETFS = ["SPY", "QQQ", "EFA", "EEM", "VNQ", "TLT", "IEF", "SHY", "GLD", "DBC"]
 FIRST_MONTH = "2006-12"  # 모든 ETF가 상장된 이후(DBC 2006년 2월 상장)
@@ -75,9 +75,10 @@ def download_prices(tickers: list[str]) -> dict[str, pd.DataFrame]:
         for t in chunk:
             try:
                 sub = df[t] if isinstance(df.columns, pd.MultiIndex) else df
-                if "Stock Splits" not in sub:
-                    sub = sub.assign(**{"Stock Splits": 0.0})
-                sub = sub[["Adj Close", "Close", "Stock Splits"]].dropna(subset=["Adj Close", "Close"])
+                for col in ("Stock Splits", "Dividends"):
+                    if col not in sub:
+                        sub = sub.assign(**{col: 0.0})
+                sub = sub[["Adj Close", "Close", "Stock Splits", "Dividends"]].dropna(subset=["Adj Close", "Close"])
                 if len(sub):
                     got[t] = sub
             except KeyError:
@@ -100,6 +101,24 @@ def download_prices(tickers: list[str]) -> dict[str, pd.DataFrame]:
     for t in tickers:
         if t not in out:
             print(f"  no price data: {t}", file=sys.stderr)
+    return out
+
+
+def monthly_dy(daily: pd.DataFrame, months: list[str]) -> list:
+    """월말 배당수익률(%) = 최근 12개월 주당 배당 합 / 월말 종가. Yahoo의 배당과 종가는 둘 다 분할 반영 기준."""
+    if "Dividends" not in daily:
+        return [None] * len(months)
+    div = daily["Dividends"].fillna(0)
+    close = daily["Close"]
+    out = []
+    for ym in months:
+        end = pd.Timestamp(month_end(ym))
+        c = close[close.index <= end]
+        if not len(c) or c.index[-1] < end - pd.Timedelta(days=10):
+            out.append(None)
+            continue
+        d = div[(div.index > end - pd.Timedelta(days=365)) & (div.index <= end)].sum()
+        out.append(rnd(d / c.iloc[-1] * 100, 2) if c.iloc[-1] > 0 else None)
     return out
 
 
@@ -361,7 +380,7 @@ def main() -> int:
             time.sleep(0.25)
             if facts:
                 try:
-                    fund = fundamentals(facts, months, raw, splits=split_events(daily[t]))
+                    fund = {**fund, **fundamentals(facts, months, raw, splits=split_events(daily[t]))}
                 except Exception as e:
                     print(f"  fundamentals failed {t}: {e}", file=sys.stderr)
                     if len(SEC_DIAG["errors"]) < 5:
@@ -371,6 +390,7 @@ def main() -> int:
                     missing[t] = sorted(k for k in g if "NetIncome" in k or "ProfitLoss" in k)[:8]
         else:
             missing[t] = ["no CIK" if t not in MULTI_CLASS else "multi-class"]
+        fund["dy"] = monthly_dy(daily[t], months)
         stocks[t] = {"n": info[t][1], "s": info[t][2], "px": px, **{f: [rnd(v, nd) for v in fund[f]] for f, nd in FIELDS.items()}}
         print(f"  {t}: {sum(v is not None for v in px)} months, PER {sum(v is not None for v in stocks[t]['per'])}")
 

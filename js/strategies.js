@@ -2,6 +2,7 @@
 // 새 전략을 추가하려면 해당 분류 배열에 객체 하나를 넣으면 된다.
 import { D } from './data.js';
 import { sma, mom, rsi, vol, score13612, best, topN, rankOf } from './engine.js';
+import { rankAt, SCORE_FIELDS } from './scores.js';
 
 const pA = { k: 'a', l: '대상 자산', type: 'asset', v: 'SPY' };
 const pReb = v => ({ k: 'reb', l: '리밸런싱 주기', type: 'sel', v, opts: [[1, '매월'], [3, '분기'], [6, '반기'], [12, '매년']] });
@@ -27,6 +28,16 @@ export const STRATEGIES = {
     { id: 'mom', name: '모멘텀(12-1)', desc: '최근 1개월을 뺀 지난 12개월 동안 가장 많이 오른 종목을 담습니다.', ps: [pN, pReb(1)], fn: p => t => topN(m121, t, p.n) },
     { id: 'lowvol', name: '저변동성', desc: '지난 12개월 동안 주가 출렁임이 가장 작았던 종목을 담습니다.', ps: [pN, pReb(3)], fn: p => t => topN((k, t) => -vol(k, t, 12), t, p.n) },
     { id: 'small', needs: ['cap'], name: '소형주', desc: '시가총액이 가장 작은 종목을 담습니다.', ps: [pN, pReb(3)], fn: p => t => topN((k, t) => -D.CAP[k][t], t, p.n) },
+    { id: 'multi', needs: SCORE_FIELDS, custom: true, name: '점수 조합(멀티팩터)', desc: '종목마다 가치·성장·수익성·안정성·모멘텀·배당 점수(0~100)를 매기고, 내가 정한 가중치로 종합점수를 만들어 상위 종목에 집중 투자합니다. 최소 점수로 마음에 들지 않는 종목을 걸러낼 수 있어요.', ps: [],
+      fn: p0 => t => {
+        const p = { w: { value: 1, growth: 1, quality: 1, safety: 1, momentum: 1 }, min: {}, n: 10, wt: 'eq', ...p0 };
+        const rows = rankAt(t, p).slice(0, p.n);
+        if (!rows.length) return {};
+        const w = {};
+        if (p.wt === 'score') { const s = rows.reduce((a, r) => a + r[1], 0); rows.forEach(r => (w[r[0]] = r[1] / s)); }
+        else rows.forEach(r => (w[r[0]] = 1 / rows.length));
+        return w;
+      } },
     { id: 'screen', needs: ['per','pbr','roe','bps','eps','debt','cap'], name: '조건 검색(스크리너)', desc: 'PER·PBR·ROE·BPS·EPS·부채비율·시가총액 조건을 모두 만족하는 종목만 남긴 뒤, 정렬 기준 상위 종목을 같은 비중으로 담습니다. 칸을 비우면 그 조건은 쓰지 않습니다.',
       ps: [
         { k: 'perMax', l: 'PER 최대', v: 20, min: 0, max: 500, opt: true }, { k: 'pbrMax', l: 'PBR 최대', v: '', min: 0, max: 100, step: .1, opt: true },

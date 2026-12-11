@@ -1,6 +1,11 @@
 import { D, loadData, ensureFields } from './data.js';
 import { run, stats } from './engine.js';
 import { STRATEGIES as ST, customStrategy } from './strategies.js';
+import { FACTORS, SCORE_FIELDS, factorScores, rankAt, composite } from './scores.js';
+
+// 점수 조합 전략 설정(기본값)
+const MULTI0 = { w: { value: 1, growth: 1, quality: 1, safety: 1, momentum: 1, dividend: 0 }, min: {}, bySector: false, capPct: '', n: 10, wt: 'eq', reb: 1 };
+const multiCfg = () => { const m = vals.multi || {}; return { ...MULTI0, ...m, w: { ...MULTI0.w, ...(m.w || {}) }, min: { ...(m.min || {}) } }; };
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -58,9 +63,10 @@ function renderCtl() {
   const s = strat();
   const noFund = false; // 재무 데이터는 필요할 때 받으므로 받은 뒤 renderWarn()에서 판단
   $('pick').innerHTML = `<label class="f">전략<select id="sel">${ST[cat].map(x => `<option value="${x.id}"${x.id === s.id ? ' selected' : ''}>${x.name}</option>`).join('')}</select></label>
-    <p class="desc">${s.desc}${cat === 'factor' ? ` <span class="small">대상: ${D.source === 'real' ? `${D.UNIV} ${D.SK.length}개` : '가상 종목 40개'}${D.source === 'real' && (s.needs || []).length ? ` · 재무 지표는 ${D.FUND_FROM}부터 있어 그 이전 기간은 현금으로 계산됩니다` : ''}</span>` : ''}</p>
+    <p class="desc">${s.desc}${cat === 'factor' ? ` <span class="small">대상: ${D.source === 'real' ? `${D.UNIV} ${D.SK.length}개` : '가상 종목 40개'}${D.source === 'real' && (s.needs || []).length ? (s.custom ? ` · 재무 점수(가치·성장·수익성·배당)는 ${D.FUND_FROM}부터 있어, 그 전에는 모멘텀·안정성 점수로만 고릅니다` : ` · 재무 지표는 ${D.FUND_FROM}부터 있어 그 이전 기간은 현금으로 계산됩니다`) : ''}</span>` : ''}</p>
     <p class="desc warn" id="fundwarn"${noFund ? '' : ' hidden'}>이 전략에 필요한 재무 데이터가 아직 없어 결과가 현금으로 표시됩니다.</p>`;
   const v = vals[s.id] || {};
+  if (s.custom) { $('params').innerHTML = (cat === 'factor' && D.market === 'kr' ? univSel() : '') + multiPanel(); return; }
   const univ = cat === 'factor' && D.market === 'kr' ? `<label class="f">대상 시장<select data-univ="1">${[['all', '코스피+코스닥 전체'], ['KOSPI', '코스피만'], ['KOSDAQ', '코스닥만']].map(o => `<option value="${o[0]}"${(vals.__univ || 'all') === o[0] ? ' selected' : ''}>${o[1]}</option>`).join('')}</select></label>` : '';
   $('params').innerHTML = univ + s.ps.map(p0 => {
     const p = { ...p0, l: p0.l.replace('십억달러', D.CAPU).replace('(달러)', `(${D.CUR})`) };
@@ -75,6 +81,19 @@ function renderWarn() {
   const w = document.getElementById('fundwarn'); if (!w) return;
   const s = strat(); w.hidden = !(cat === 'factor' && (s.needs || []).length && !hasFund(s.id));
 }
+const univSel = () => `<label class="f">대상 시장<select data-univ="1">${[['all', '코스피+코스닥 전체'], ['KOSPI', '코스피만'], ['KOSDAQ', '코스닥만']].map(o => `<option value="${o[0]}"${(vals.__univ || 'all') === o[0] ? ' selected' : ''}>${o[1]}</option>`).join('')}</select></label>`;
+function multiPanel() {
+  const c = multiCfg(), opt = (arr, cur) => arr.map(([v, l]) => `<option value="${v}"${String(cur) === String(v) ? ' selected' : ''}>${l}</option>`).join('');
+  return `<table class="mf"><thead><tr><th>점수</th><th>가중치</th><th>최소 점수</th></tr></thead><tbody>${FACTORS.map(f => `<tr title="${f.d}">
+      <td>${f.l}<span class="small"> ${f.d}</span></td>
+      <td><select data-mw="${f.k}" aria-label="${f.l} 가중치">${opt([0, 1, 2, 3, 4, 5].map(x => [x, x ? '×' + x : '안 씀']), c.w[f.k])}</select></td>
+      <td><input type="number" data-mm="${f.k}" min="0" max="100" step="5" value="${c.min[f.k] ?? ''}" placeholder="없음" aria-label="${f.l} 최소 점수" inputmode="numeric"></td></tr>`).join('')}</tbody></table>
+    <label class="f">비교 범위<select data-mo="bySector">${opt([['', '전체 종목과 비교'], ['1', D.market === 'kr' ? '같은 시장(코스피·코스닥) 안에서 비교' : '같은 업종 안에서 비교']], c.bySector ? '1' : '')}</select></label>
+    <div class="row2"><label class="f">시가총액 범위<select data-mo="capPct">${opt([['', '전체'], [10, '상위 10%'], [20, '상위 20%'], [30, '상위 30%'], [50, '상위 50%']], c.capPct)}</select></label>
+    <label class="f">보유 종목 수<select data-mo="n">${opt([3, 5, 7, 10, 15, 20, 30].map(x => [x, x + '개']), c.n)}</select></label></div>
+    <div class="row2"><label class="f">비중<select data-mo="wt">${opt([['eq', '똑같이'], ['score', '점수 높을수록 많이']], c.wt)}</select></label>
+    <label class="f">리밸런싱<select data-mo="reb">${opt([[1, '매월'], [3, '분기'], [6, '반기'], [12, '매년']], c.reb)}</select></label></div>`;
+}
 const hasFund = id => {
   const src = id === 'pbr' ? D.PBR : id === 'small' ? D.CAP : id === 'roe' ? D.ROE : D.PER;
   return D.SK.some(k => (src[k] || []).some(v => isFinite(v)));
@@ -87,6 +106,15 @@ function build(over = {}) {
     return { name: '직접 조립: ' + u.a, reb: 1, needs: [], wf: () => customStrategy(u) };
   }
   const s = strat(), p = {};
+  if (s.custom) {
+    const c = { ...multiCfg(), ...over };
+    c.n = +c.n; c.reb = +c.reb; c.bySector = !!c.bySector;
+    const u = cat === 'factor' && D.market === 'kr' ? (vals.__univ || 'all') : 'all';
+    const allow = u === 'all' ? null : new Set(D.SK.filter(k => D.SECTOR[k] === u));
+    const tag = (u === 'all' ? '' : ` · ${u === 'KOSPI' ? '코스피' : '코스닥'}`) + ` · ${c.n}종목`;
+    return { name: s.name + tag, reb: c.reb, needs: s.needs, cfg: c,
+      wf: () => { const f = s.fn(c); return t => { D.ALLOW = allow; const w = f(t); D.ALLOW = null; return w; }; } };
+  }
   s.ps.forEach(q => {
     const v = over[q.k] ?? (vals[s.id] || {})[q.k] ?? q.v;
     if (q.type === 'asset') p[q.k] = D.P[v] ? v : D.DEF;
@@ -118,6 +146,7 @@ async function compute() {
   last = { s, e, cap, series };
   draw(); table(); heat(series[0].eq, s); holdings(r0.last, e);
   robust(me, s, e, fee, bm, series[0].eq, series.at(-1).eq);
+  board(me, e, my);
   $('head').textContent = me.name;
   save();
 }
@@ -174,6 +203,12 @@ function robust(me, s, e, fee, bm, eq, beq) {
   // 2) 파라미터 민감도
   const st = cat === 'custom' ? null : strat();
   const np = st ? st.ps.filter(q => !q.type && (!q.opt || !Number.isNaN(parseFloat((vals[st.id] || {})[q.k] ?? q.v)))).slice(0, 3) : [];
+  if (st?.custom) {
+    const n0 = +multiCfg().n, rs = [];
+    for (const n of [Math.max(3, Math.round(n0 / 2)), Math.round(n0 * 1.5), n0 * 2]) { if (n === n0) continue; const b = build({ n }); rs.push(cg(run(b.wf(), s, e, b.reb, fee).eq)); }
+    const lo = Math.min(...rs), hi = Math.max(...rs), ok = lo > 0 && lo > base * .5;
+    out.push(card(ok, '보유 종목 수 민감도', `보유 종목 수를 ${Math.max(3, Math.round(n0 / 2))}~${n0 * 2}개로 바꿔 돌린 결과 연 ${pct(lo)} ~ ${pct(hi)}. ${ok ? '종목 수를 바꿔도 성과가 유지돼요.' : '특정 종목 몇 개의 운에 기대고 있을 수 있어요. 종목 수를 늘려 보세요.'}`));
+  }
   if (np.length) {
     const rs = [];
     for (const q of np) for (const m of [.5, .75, 1.25, 1.5]) {
@@ -203,7 +238,33 @@ function robust(me, s, e, fee, bm, eq, beq) {
   $('robust').innerHTML = out.join('');
 }
 
+// 종목 점수판: 마지막 달 기준 점수 표
+let boardSort = 'c', boardMore = 50;
+async function board(me, e, my) {
+  const box = $('board');
+  if (!D.SK.length) { box.innerHTML = '<p class="small">종목 데이터가 없어요.</p>'; return; }
+  await ensureFields(SCORE_FIELDS);
+  if (my !== seq) return;
+  const cfg = me.cfg || { ...MULTI0, min: {} };
+  const rows = rankAt(e, cfg);
+  const total = Object.keys(factorScores(e, cfg.bySector)).length;
+  const held = new Set(Object.keys(lastHold || {}));
+  const key = boardSort, val = r => (key === 'c' ? r[1] : r[2][key]);
+  rows.sort((a, b) => (Number.isFinite(val(b)) ? val(b) : -1) - (Number.isFinite(val(a)) ? val(a) : -1));
+  const [y, m] = D.dates[e], fmt = x => (Number.isFinite(x) ? Math.round(x) : '–');
+  const raw = (src, k, d) => { const x = src[k]?.[e]; return Number.isFinite(x) ? x.toFixed(d) : '–'; };
+  const cell = x => `<td class="sc" style="--s:${Number.isFinite(x) ? x : 0}">${fmt(x)}</td>`;
+  const th = (k, l) => `<th><button type="button" data-bs="${k}" aria-pressed="${boardSort === k}">${l}</button></th>`;
+  $('boardh').textContent = `종목 점수판 · ${y}년 ${m}월말`;
+  $('boardnote').textContent = `${me.cfg ? '지금 설정한 가중치·최소 점수·시총 범위' : '모든 점수를 같은 비중으로 본 종합점수'} 기준으로 ${total}개 중 ${rows.length}개가 통과했어요. ${me.cfg ? '' : '‘점수 조합(멀티팩터)’ 전략에서 기준을 바꿀 수 있어요. '}점수 머리글을 누르면 정렬돼요.`;
+  box.innerHTML = `<table class="board stack"><thead><tr><th>종목</th>${th('c', '종합')}${FACTORS.map(f => th(f.k, f.l)).join('')}<th>PER</th><th>PBR</th><th>ROE</th><th>배당</th></tr></thead><tbody>${rows.slice(0, boardMore).map(([k, c, sc]) =>
+    `<tr${held.has(k) ? ' class="held"' : ''}><td><b>${esc(k)}</b> ${esc(D.NAME[k] || '')}${held.has(k) ? ' <span class="badge real">보유</span>' : ''}</td>${cell(c)}${FACTORS.map(f => cell(sc[f.k])).join('')}<td class="num">${raw(D.PER, k, 1)}</td><td class="num">${raw(D.PBR, k, 2)}</td><td class="num">${raw(D.ROE, k, 1)}</td><td class="num">${raw(D.DY, k, 1)}</td></tr>`).join('')}</tbody></table>
+    ${rows.length > boardMore ? `<button type="button" class="btn" id="boardmore">${Math.min(50, rows.length - boardMore)}개 더 보기</button>` : ''}`;
+}
+
+let lastHold = null;
 function holdings(w, e) {
+  lastHold = w;
   const [y, m] = D.dates[e], a = Object.entries(w).filter(x => x[1] > .001).sort((p, q) => q[1] - p[1]);
   $('holdh').textContent = `${y}년 ${m}월말 보유 자산`;
   $('hold').innerHTML = a.length ? a.map(([k, v]) => `<li><b>${esc(k)}</b> ${esc(D.NAME[k] || '')} <span class="num">${(v * 100).toFixed(1)}%</span></li>`).join('') : '<li>현금</li>';
@@ -225,11 +286,21 @@ function bind() {
     if (t.id === 'sel') { cur[cat] = t.value; renderCtl(); compute(); return; }
     if (t.dataset.p) { const id = strat().id; (vals[id] = vals[id] || {})[t.dataset.p] = t.value; }
     if (t.dataset.univ) vals.__univ = t.value;
+    if (t.dataset.mw || t.dataset.mm || t.dataset.mo) {
+      const m = vals.multi = multiCfg();
+      if (t.dataset.mw) m.w[t.dataset.mw] = +t.value;
+      if (t.dataset.mm) m.min[t.dataset.mm] = t.value;
+      if (t.dataset.mo) m[t.dataset.mo] = t.dataset.mo === 'bySector' ? !!t.value : t.value;
+    }
     if (t.dataset.cu) custom[t.dataset.cu] = t.value;
     if (t.dataset.ci != null) custom.c[+t.dataset.ci].on = t.checked;
     if (t.dataset.cn != null) custom.c[+t.dataset.cn][t.dataset.f] = t.value;
     later();
   });
+  $('board').onclick = e => {
+    const b = e.target.closest('[data-bs]'); if (b) { boardSort = b.dataset.bs; boardMore = 50; compute(); return; }
+    if (e.target.id === 'boardmore') { boardMore += 50; compute(); }
+  };
   $('pin').onclick = () => { if (pins.length >= 3) pins.shift(); pins.push(build()); compute(); };
   $('legend').onclick = e => { const b = e.target.closest('[data-un]'); if (b) { pins.splice(+b.dataset.un, 1); compute(); } };
   $('reset').onclick = () => { pins = []; vals = {}; cat = D.market === 'kr' ? 'factor' : 'alloc'; cur = { alloc: 'gem', factor: 'vm', tech: 'sma' }; setupYears(); $('cap').value = 1000; $('fee').value = .1; renderCtl(); compute(); };

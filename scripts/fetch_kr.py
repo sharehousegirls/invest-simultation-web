@@ -52,6 +52,8 @@ DIAG: dict = {"dart_calls": 0, "dart_status": {}, "errors": []}
 def dart(path: str, **params):
     import requests
 
+    if DIAG.get("limit_hit"):
+        return None
     params["crtfc_key"] = os.environ["DART_API_KEY"]
     for attempt in range(4):
         try:
@@ -61,9 +63,9 @@ def dart(path: str, **params):
                 j = r.json()
                 st = j.get("status", "?")
                 DIAG["dart_status"][st] = DIAG["dart_status"].get(st, 0) + 1
-                if st == "020":  # 요청 제한
-                    time.sleep(30 * (attempt + 1))
-                    continue
+                if st == "020":  # 하루 요청 한도 초과: 이번 실행에서는 더 부르지 않는다
+                    DIAG["limit_hit"] = True
+                    return None
                 return j  # 000 정상, 013 데이터 없음 등 — 호출한 쪽이 status로 판단
             return r.content
         except Exception as e:
@@ -240,7 +242,7 @@ def main() -> int:
         for c, cp in codes.items():
             if str(y) in shares.get(cp, {}):
                 continue
-            if DIAG["dart_calls"] >= BUDGET:
+            if DIAG["dart_calls"] >= BUDGET or DIAG.get("limit_hit"):
                 budget_hit = True
                 break
             j = dart("stockTotqySttus.json", corp_code=cp, bsns_year=y, reprt_code="11011")
@@ -280,11 +282,13 @@ def main() -> int:
         px = [fd.rnd(adj.get(m), 2) for m in months]
         if sum(v is not None for v in px) < 13:
             continue
+        f = None
         if c in codes:
             f = fd.metrics(sorted(ni[c]), sorted(eq[c]), sorted(li[c]), sorted(sh[c]), months, raw,
                            splits=fd.split_events(daily[t]))
         else:
             f = {k: [None] * len(months) for k in fd.FIELDS}
+        f["dy"] = fd.monthly_dy(daily[t], months)
         stocks[c] = {"n": name, "s": mkt, "px": px, **{k: [fd.rnd(v, nd) for v in f[k]] for k, nd in fd.FIELDS.items()}}
 
     nf = sum(any(v is not None for v in x["per"]) for x in stocks.values())
