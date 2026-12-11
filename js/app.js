@@ -270,16 +270,15 @@ function trades(log) {
     const [t, w] = log[i], prev = log[i - 1][1], now = has(w), was = new Set(has(prev)), nowS = new Set(now);
     const buy = now.filter(k => !was.has(k)), sell = [...was].filter(k => !nowS.has(k));
     if (!buy.length && !sell.length) continue;
-    const [y, m] = D.dates[t], nm = k => `${esc(k)}${D.NAME[k] && !D.ETF.includes(k) ? ' ' + esc(D.NAME[k]) : ''}`;
-    rows.push(`<tr><td>${y}.${String(m).padStart(2, '0')}</td><td class="buy">${buy.map(nm).join(', ') || '–'}</td><td class="sell">${sell.map(nm).join(', ') || '–'}</td><td class="num">${now.length}</td></tr>`);
+    const [y, m] = D.dates[t], nm = k => maxHold > 1 ? `<span title="${esc(D.NAME[k] || '')}">${esc(k)}</span>` : `${esc(k)}${D.NAME[k] && !D.ETF.includes(k) ? ' ' + esc(D.NAME[k]) : ''}`;
+    rows.push(`<tr><td>${y}.${String(m).padStart(2, '0')}</td><td class="buy">${buy.map(nm).join(', ') || '–'}</td><td class="sell">${sell.map(nm).join(', ') || '–'}</td><td class="num nc">${now.length}</td></tr>`);
   }
   const single = maxHold <= 1;
-  $('tradesh').textContent = single ? '자산 전환 내역' : '리밸런싱 매매 내역';
   $('tradesum').textContent = events
     ? `${single ? '보유 자산을' : '종목을'} ${events}번 바꿨어요${single ? '' : ` · 한 번에 평균 ${(changed / events).toFixed(1)}개 교체`} · 평균 보유 기간 ${avgHold.toFixed(1)}개월`
     : '보유 자산이 바뀐 적이 없어요(비중만 원래대로 맞춤).';
   rows.reverse(); // 시간 순(위가 오래된 것)
-  $('trades').innerHTML = rows.length ? `<details><summary>${single ? '언제 무엇으로 갈아탔는지' : '산 종목·판 종목'} 보기 (최근 ${rows.length}번, 시간 순)</summary><div class="scroll"><table class="trades"><thead><tr><th>월말</th><th>${single ? '들어간 자산' : '산 종목'}</th><th>${single ? '나온 자산' : '판 종목'}</th><th>보유 수</th></tr></thead><tbody>${rows.join('')}</tbody></table></div></details>` : '';
+  $('trades').innerHTML = rows.length ? `<details><summary>${single ? '언제 무엇으로 갈아탔는지' : '산 종목·판 종목'} 보기 (최근 ${rows.length}번, 시간 순)</summary><div class="scroll"><table class="trades"><thead><tr><th>월말</th><th>${single ? '들어간 자산' : '산 종목'}</th><th>${single ? '나온 자산' : '판 종목'}</th>${single ? '' : '<th>보유 종목 수</th>'}</tr></thead><tbody>${single ? rows.join('').replace(/<td class="num nc">\d+<\/td>/g, '') : rows.join('')}</tbody></table></div></details>` : '';
 }
 
 function table() {
@@ -289,51 +288,50 @@ function table() {
     rows.map(([l, f, k, low]) => { const vs = ss.map(x => x[k] ?? 0), bst = low ? Math.min(...vs) : Math.max(...vs); return `<tr><td>${l}</td>${ss.map(x => `<td class="num${x[k] === bst && ss.length > 1 ? ' good' : ''}">${f(x)}</td>`).join('')}</tr>`; }).join('') + '</tbody>';
 }
 
-// 강건성 점검 (backtest-expert 방법론: 비용 가중, 파라미터 고원, 기간 분할, 연도별 일관성)
+// 강건성 점검 (backtest-expert 방법론: 비용 가중, 파라미터 고원, 기간 분할, 연도별 일관성) — 숫자 위주 표
 function robust(me, s, e, fee, bm, eq, beq) {
-  const cg = x => stats(x, 0).cagr, base = cg(eq), bcg = cg(beq);
-  const card = (ok, title, body) => `<div class="rb ${ok === true ? 'ok' : ok === false ? 'bad' : ''}"><b>${ok === true ? '통과' : ok === false ? '주의' : '참고'} · ${title}</b><p>${body}</p></div>`;
+  const cg = x => stats(x, 0).cagr, base = cg(eq);
+  const tag = ok => ok === true ? '<span class="ok">통과</span>' : ok === false ? '<span class="bad">주의</span>' : '–';
   const out = [];
+  const row = (name, mine, cmp, ok, tip = '') => out.push(`<tr${tip ? ` title="${esc(tip)}"` : ''}><td>${name}</td><td class="num">${mine}</td><td class="num">${cmp}</td><td>${tag(ok)}</td></tr>`);
   // 1) 비용 2배 + 슬리피지 0.1%
   const c2 = cg(run(me.wf(), s, e, me.reb, typeof fee === 'number' ? fee * 2 + .001 : { ...fee, per: fee.per * 2, slip: .001 }).eq);
-  const costOk = c2 > 0 && base - c2 <= .015;
-  out.push(card(costOk, '비용 2배', `매매 비용을 2배로 올리고 체결 손실 0.1%를 더하면 연 ${pct(c2)} (원래 ${pct(base)}). ${costOk ? '비용에 크게 흔들리지 않아요.' : c2 <= 0 ? '비용을 감당하지 못해요.' : '비용에 따라 성과가 꽤 깎여요. 매매가 잦은 전략이에요.'}`));
+  row('비용 2배 + 체결손실 0.1%', pct(c2), `원래 ${pct(base)}`, c2 > 0 && base - c2 <= .015, '매매 비용을 2배로 올리고 체결 손실 0.1%를 더한 연평균 수익률');
   // 2) 파라미터 민감도
   const st = cat === 'custom' ? null : strat();
   const np = st ? st.ps.filter(q => !q.type && (!q.opt || !Number.isNaN(parseFloat((vals[st.id] || {})[q.k] ?? q.v)))).slice(0, 3) : [];
   if (st?.custom) {
     const n0 = +multiCfg().n, rs = [];
     for (const n of [Math.max(3, Math.round(n0 / 2)), Math.round(n0 * 1.5), n0 * 2]) { if (n === n0) continue; const b = build({ n }); rs.push(cg(run(b.wf(), s, e, b.reb, fee).eq)); }
-    const lo = Math.min(...rs), hi = Math.max(...rs), ok = lo > 0 && lo > base * .5;
-    out.push(card(ok, '보유 종목 수 민감도', `보유 종목 수를 ${Math.max(3, Math.round(n0 / 2))}~${n0 * 2}개로 바꿔 돌린 결과 연 ${pct(lo)} ~ ${pct(hi)}. ${ok ? '종목 수를 바꿔도 성과가 유지돼요.' : '특정 종목 몇 개의 운에 기대고 있을 수 있어요. 종목 수를 늘려 보세요.'}`));
+    const lo = Math.min(...rs), hi = Math.max(...rs);
+    row(`종목 수 ${Math.max(3, Math.round(n0 / 2))}~${n0 * 2}개`, `${pct(lo)} ~ ${pct(hi)}`, `원래 ${pct(base)}`, lo > 0 && lo > base * .5, '보유 종목 수를 바꿔 다시 돌린 연평균 수익률 범위');
   }
   if (np.length) {
     const rs = [];
     for (const q of np) for (const m of [.5, .75, 1.25, 1.5]) {
       const cur = +(((vals[st.id] || {})[q.k]) ?? q.v); let v = cur * m;
       v = (q.step || 1) >= 1 ? Math.round(v) : +v.toFixed(2); v = Math.min(q.max, Math.max(q.min, v)); if (v === cur) continue;
-      const b = build({ [q.k]: v }); rs.push([q.l, v, cg(run(b.wf(), s, e, b.reb, fee).eq)]);
+      const b = build({ [q.k]: v }); rs.push(cg(run(b.wf(), s, e, b.reb, fee).eq));
     }
-    const lo = Math.min(...rs.map(r => r[2])), hi = Math.max(...rs.map(r => r[2]));
-    const ok = lo > 0 && lo > base * .5;
-    out.push(card(ok, '파라미터 민감도', `${np.map(q => `‘${q.l}’`).join(', ')} 값을 50~150%로 바꿔 ${rs.length}번 돌린 결과 연 ${pct(lo)} ~ ${pct(hi)}. ${ok ? '값을 바꿔도 성과가 안정적인 고원 형태예요.' : '특정 값에서만 잘 되는 과최적화 가능성이 있어요.'}`));
+    const lo = Math.min(...rs), hi = Math.max(...rs);
+    row(`조건값 ±50% (${np.map(q => q.l).join(', ')})`, `${pct(lo)} ~ ${pct(hi)}`, `원래 ${pct(base)}`, lo > 0 && lo > base * .5, `${rs.length}번 다시 돌린 연평균 수익률 범위. 최저값이 원래의 절반 아래면 주의`);
   }
   // 3) 기간 분할
   const mid = Math.floor((s + e) / 2), a1 = cg(run(me.wf(), s, mid, me.reb, fee).eq), a2 = cg(run(me.wf(), mid, e, me.reb, fee).eq);
   const b1 = cg(run(() => ({ [bm]: 1 }), s, mid, 1, 0).eq), b2 = cg(run(() => ({ [bm]: 1 }), mid, e, 1, 0).eq);
-  const [y1] = D.dates[mid];
-  out.push(card((a1 >= b1) === (a2 >= b2) ? (a1 >= b1) : false, '기간 분할', `전반부(~${y1}년) 연 ${pct(a1)} vs 벤치마크 ${pct(b1)}, 후반부 연 ${pct(a2)} vs ${pct(b2)}. ${(a1 >= b1) && (a2 >= b2) ? '두 기간 모두 벤치마크를 이겼어요.' : (a1 < b1) && (a2 < b2) ? '두 기간 모두 벤치마크에 졌어요.' : '한쪽 기간에만 강해서 시기 운이 섞였을 수 있어요.'}`));
+  const [y1] = D.dates[mid], [y0] = D.dates[s], [y2] = D.dates[e];
+  row(`전반 ${y0}~${y1}`, pct(a1), `기준 ${pct(b1)}`, a1 >= b1);
+  row(`후반 ${y1}~${y2}`, pct(a2), `기준 ${pct(b2)}`, a2 >= b2);
   // 4) 연도별 일관성
   const yr = (q) => { const m = {}; for (let i = 1; i < q.length; i++) { const y = D.dates[s + i][0]; m[y] = (m[y] || 1) * q[i] / q[i - 1]; } return m; };
   const ys = yr(eq), yb = yr(beq), ks = Object.keys(ys), win = ks.filter(y => ys[y] >= yb[y]).length, pos = ks.filter(y => ys[y] >= 1).length;
-  out.push(card(win / ks.length >= .5, '연도별 일관성', `${ks.length}년 중 ${win}년 벤치마크를 이겼고, ${pos}년 수익이 났어요.`));
-  // 5) 데이터 한계
+  row('기준보다 나은 해', `${win}/${ks.length}년`, `수익 난 해 ${pos}/${ks.length}년`, win / ks.length >= .5);
+  // 5) 데이터 한계 (한 줄)
   const notes = [];
-  if (D.source !== 'real') notes.push('가상 샘플 데이터라 실제 성과가 아니에요.');
-  if (D.source === 'real' && cat === 'factor') notes.push(`지금 기준 ${D.UNIV}만 대상이라 과거에 빠진 종목이 없는 생존 편향이 있어요(성과가 실제보다 좋게 보일 수 있음).`);
-  if (D.source === 'real' && (me.needs || []).length) notes.push(`재무 지표는 ${D.FUND_FROM}부터 있어 그 이전은 현금으로 계산돼요.`);
-  if (notes.length) out.push(card(null, '데이터 한계', notes.join(' ')));
-  $('robust').innerHTML = out.join('');
+  if (D.source !== 'real') notes.push('가상 샘플 데이터');
+  if (D.source === 'real' && cat === 'factor') notes.push('생존 편향(현재 상장 종목만)');
+  if (D.source === 'real' && (me.needs || []).length) notes.push(`재무 지표 ${D.FUND_FROM}부터`);
+  $('robust').innerHTML = `<table class="rbt"><thead><tr><th>점검</th><th>연 수익률</th><th>비교</th><th>판정</th></tr></thead><tbody>${out.join('')}</tbody></table>${notes.length ? `<p class="small">데이터 한계: ${notes.join(' · ')}</p>` : ''}`;
 }
 
 // 종목 필터 바: 점수판과 점수 조합 전략에 함께 적용, 내 필터 저장
@@ -440,8 +438,10 @@ let lastHold = null;
 function holdings(w, e) {
   lastHold = w;
   const [y, m] = D.dates[e], a = Object.entries(w).filter(x => x[1] > .001).sort((p, q) => q[1] - p[1]);
-  $('holdh').textContent = `${y}년 ${m}월말 보유 자산`;
-  $('hold').innerHTML = a.length ? a.map(([k, v]) => `<li><b>${esc(k)}</b> ${esc(D.NAME[k] || '')} <span class="num">${(v * 100).toFixed(1)}%</span></li>`).join('') : '<li>현금</li>';
+  const nm = k => D.NAME[k] ? ` title="${esc(D.NAME[k])}"` : '';
+  const lab = k => a.length === 1 || D.ETF.includes(k) ? `${esc(k)} ${esc(D.NAME[k] || '')}` : esc(k);
+  $('hold').innerHTML = `<b>${y}.${String(m).padStart(2, '0')}월말 보유${a.length > 1 ? ` ${a.length}개` : ''}</b> ` +
+    (a.length ? a.map(([k, v]) => `<span${nm(k)}>${lab(k)} <span class="num">${(v * 100).toFixed(1)}%</span></span>`).join(' · ') : '현금');
 }
 
 function heat(eq, s) {
