@@ -32,6 +32,19 @@ const idxDec = y => D.dates.findIndex(d => d[0] === y - 1 && d[1] === 12);
 const list = c => ST[c].filter(x => !x.market || x.market === D.market);
 const strat = () => list(cat).find(x => x.id === cur[cat]) || list(cat)[0];
 
+// 매매 비용: 비율(%) 또는 거래 1건당 금액(원·달러) + 계좌 규모(만원·천 달러 단위)
+const curUnit = () => (D.market === 'kr' ? { fee: '원', acct: '만원', mul: 1e4 } : { fee: '달러', acct: '천 달러', mul: 1e3 });
+function feeSpec() {
+  const v = Math.max(0, +$('fee').value || 0);
+  if ($('feeu').value !== 'amt') return v / 100;
+  const u = curUnit(); return { per: v, size: Math.max(1, +$('acct').value || 1) * u.mul };
+}
+function feeLabels() {
+  const amt = $('feeu').value === 'amt', u = curUnit();
+  $('feel').firstChild.textContent = amt ? `거래 1건당(${u.fee})` : '매매 비용(%)';
+  $('acctl').hidden = !amt; $('acctl').firstChild.textContent = `계좌 규모(${u.acct})`;
+  $('fee').step = amt ? (D.market === 'kr' ? 100 : 1) : .05;
+}
 function setupYears() {
   const ys = [...new Set(D.dates.map(d => d[0]))];
   const starts = ys.filter(y => idxDec(y) >= 12), lastY = ys.at(-1);
@@ -59,7 +72,7 @@ function setupSource() {
 function renderCtl() {
   document.querySelectorAll('#tabs button').forEach(b => b.setAttribute('aria-pressed', b.dataset.c === cat));
   if (cat === 'custom') {
-    $('pick').innerHTML = '<div class="desc">조건을 골라 나만의 규칙을 만듭니다. 조건이 맞는 달에는 대상 자산을, 아니면 대체 자산을 보유합니다.</div>';
+    $('pick').innerHTML = '';
     const c = custom.c, ck = (i, on) => `<input type="checkbox" data-ci="${i}" ${on ? 'checked' : ''} aria-label="조건 ${i + 1} 사용">`;
     $('params').innerHTML = `<label class="f">대상 자산<select data-cu="a">${assetOpts(D.P[custom.a] ? custom.a : D.DEF)}</select></label>
      <div class="cond">${ck(0, c[0].on)} 가격 &gt; <input type="number" data-cn="0" data-f="n" value="${+c[0].n}" min="2" max="36" aria-label="이동평균 기간">개월 이동평균</div>
@@ -73,9 +86,7 @@ function renderCtl() {
   const s = strat();
   const noFund = false; // 재무 데이터는 필요할 때 받으므로 받은 뒤 renderWarn()에서 판단
   $('pick').innerHTML = `<label class="f">전략<select id="sel">${list(cat).map(x => `<option value="${x.id}"${x.id === s.id ? ' selected' : ''}>${x.name}</option>`).join('')}</select></label>
-    <p class="desc">${s.desc}${cat === 'factor' ? ` <span class="small">대상: ${D.source === 'real' ? `${D.UNIV} ${D.SK.length}개` : '가상 종목 40개'}${D.source === 'real' && (s.needs || []).length ? (s.custom ? ` · 재무 점수(가치·성장·수익성·배당)는 ${D.FUND_FROM}부터 있어, 그 전에는 모멘텀·안정성 점수로만 고릅니다` : ` · 재무 지표는 ${D.FUND_FROM}부터 있어 그 이전 기간은 현금으로 계산됩니다`) : ''}</span>` : ''}</p>
-    ${s.pick ? `<ol class="rule" id="rule" aria-label="고르는 방법">${ruleHtml(s)}</ol>` : ''}
-    <p class="desc warn" id="fundwarn"${noFund ? '' : ' hidden'}>이 전략에 필요한 재무 데이터가 아직 없어 결과가 현금으로 표시됩니다.</p>`;
+        <p class="desc warn" id="fundwarn"${noFund ? '' : ' hidden'}>이 전략에 필요한 재무 데이터가 아직 없어 결과가 현금으로 표시됩니다.</p>`;
   const v = vals[s.id] || {};
   if (s.custom) { $('params').innerHTML = univSel() + multiPanel(); return; }
   const univ = cat === 'factor' ? univSel() : '';
@@ -169,8 +180,8 @@ async function compute() {
   let a = +$('y0').value, b = +$('y1').value;
   if (b <= a) { b = a + 1; const opts = [...$('y1').options].map(o => +o.value); if (!opts.includes(b)) { b = opts.at(-1); } $('y1').value = b; }
   const s = idxDec(a), e = D.dates.reduce((m, d, i) => (d[0] <= b ? i : m), s + 1);
-  const fee = Math.max(0, +$('fee').value || 0) / 100, cap = Math.max(1, +$('cap').value || 1000), bm = $('bm').value;
-  const dca = Math.max(0, +$('dca').value || 0), tlog = [];
+  const fee = feeSpec(), cap = 1, bm = $('bm').value;
+  const dca = 0, tlog = [];
   const r0 = run(me.wf(), s, e, me.reb, fee, tlog);
   const series = [{ name: me.name, eq: r0.eq, col: 'var(--teal)', w: 3 }];
   pins.forEach((p, i) => series.push({ name: p.name, eq: run(p.wf(), s, e, p.reb, fee).eq, col: COL[i], w: 2, pin: i }));
@@ -181,7 +192,6 @@ async function compute() {
   last = { s, e, cap, dca, invested, series };
   draw(); drawDD(); table(); heat(series[0].eq, s); holdings(r0.last, e); trades(tlog);
   robust(me, s, e, fee, bm, series[0].eq, series.at(-1).eq);
-  board(me, e, my);
   $('head').textContent = me.name;
   save();
 }
@@ -216,7 +226,7 @@ function draw() {
     const r = svg.getBoundingClientRect(), i = Math.max(0, Math.min(n, Math.round((ev.clientX - r.left - L) / (W - L - Rt) * n))), [y, m] = D.dates[s + i];
     const vl = $('vl'); vl.setAttribute('x1', X(i)); vl.setAttribute('x2', X(i)); vl.setAttribute('opacity', .4);
     const tip = $('tip'); tip.style.display = 'block';
-    tip.innerHTML = `<b>${y}년 ${m}월말</b>${dca ? ` <span class="small">원금 ${fmtW(invested[i])}</span>` : ''}<br>` + series.map(se => `<span style="color:${se.col}">■</span> ${fmtW(dca ? se.money[i] : cap * se.eq[i])} <span class="small">${pct(dca ? se.money[i] / invested[i] - 1 : se.eq[i] - 1, 0)}</span>`).join('<br>');
+    tip.innerHTML = `<b>${y}년 ${m}월말</b><br>` + series.map(se => `<span style="color:${se.col}">■</span> ${pct(se.eq[i] - 1, 1)}`).join('<br>');
     tip.style.left = Math.max(4, Math.min(ev.clientX - r.left + 14, W - tip.offsetWidth - 4)) + 'px'; tip.style.top = '12px';
   };
   svg.onpointerleave = () => { $('tip').style.display = 'none'; $('vl')?.setAttribute('opacity', 0); };
@@ -273,7 +283,7 @@ function trades(log) {
 
 function table() {
   const { s, cap, series, dca, invested } = last, ss = series.map(x => ({ ...stats(x.eq, s), money: x.money.at(-1) }));
-  const rows = [...(dca ? [['투자 원금', () => fmtW(invested.at(-1)), 'inv'], ['최종 평가액', x => fmtW(x.money), 'money'], ['수익률(원금 대비)', x => pct(x.money / invested.at(-1) - 1), 'money']] : [['최종 금액', x => fmtW(cap * x.fin), 'fin']]), ['CAGR', x => pct(x.cagr), 'cagr'], ['MDD', x => pct(x.mdd), 'mdd'], ['샤프지수', x => x.sharpe.toFixed(2), 'sharpe'], ['연 변동성', x => (x.vol * 100).toFixed(1) + '%', 'vol', 1], ['최고의 해', x => `${pct(x.bestY)} (${x.bestYr}년)`, 'bestY'], ['최악의 해', x => `${pct(x.worstY)} (${x.worstYr}년)`, 'worstY']];
+  const rows = [['누적 수익률', x => pct(x.fin - 1), 'fin'], ['CAGR', x => pct(x.cagr), 'cagr'], ['MDD', x => pct(x.mdd), 'mdd'], ['샤프지수', x => x.sharpe.toFixed(2), 'sharpe'], ['연 변동성', x => (x.vol * 100).toFixed(1) + '%', 'vol', 1], ['최고의 해', x => `${pct(x.bestY)} (${x.bestYr}년)`, 'bestY'], ['최악의 해', x => `${pct(x.worstY)} (${x.worstYr}년)`, 'worstY']];
   $('stats').innerHTML = `<thead><tr><th>지표</th>${series.map(x => `<th><span style="color:${x.col}">■</span> ${esc(x.name)}</th>`).join('')}</tr></thead><tbody>` +
     rows.map(([l, f, k, low]) => { const vs = ss.map(x => x[k] ?? 0), bst = low ? Math.min(...vs) : Math.max(...vs); return `<tr><td>${l}</td>${ss.map(x => `<td class="num${x[k] === bst && ss.length > 1 ? ' good' : ''}">${f(x)}</td>`).join('')}</tr>`; }).join('') + '</tbody>';
 }
@@ -284,7 +294,7 @@ function robust(me, s, e, fee, bm, eq, beq) {
   const card = (ok, title, body) => `<div class="rb ${ok === true ? 'ok' : ok === false ? 'bad' : ''}"><b>${ok === true ? '통과' : ok === false ? '주의' : '참고'} · ${title}</b><p>${body}</p></div>`;
   const out = [];
   // 1) 비용 2배 + 슬리피지 0.1%
-  const c2 = cg(run(me.wf(), s, e, me.reb, fee * 2 + .001).eq);
+  const c2 = cg(run(me.wf(), s, e, me.reb, typeof fee === 'number' ? fee * 2 + .001 : { ...fee, per: fee.per * 2, slip: .001 }).eq);
   const costOk = c2 > 0 && base - c2 <= .015;
   out.push(card(costOk, '비용 2배', `매매 비용을 2배로 올리고 체결 손실 0.1%를 더하면 연 ${pct(c2)} (원래 ${pct(base)}). ${costOk ? '비용에 크게 흔들리지 않아요.' : c2 <= 0 ? '비용을 감당하지 못해요.' : '비용에 따라 성과가 꽤 깎여요. 매매가 잦은 전략이에요.'}`));
   // 2) 파라미터 민감도
@@ -344,12 +354,12 @@ function renderFilters() {
 function bindFilters() {
   $('fbar').addEventListener('change', e => {
     const t = e.target;
-    if (t.dataset.flt) { (vals.flt ||= {})[t.dataset.flt] = t.value; renderFilters(); compute(); }
-    if (t.dataset.fa === 'load' && t.value) { const s = loadSaved()[t.value]; if (s) { vals.flt = { ...s }; renderFilters(); compute(); } }
+    if (t.dataset.flt) { (vals.flt ||= {})[t.dataset.flt] = t.value; save(); renderFilters(); board(); }
+    if (t.dataset.fa === 'load' && t.value) { const s = loadSaved()[t.value]; if (s) { vals.flt = { ...s }; save(); renderFilters(); board(); } }
   });
   $('fbar').addEventListener('click', e => {
     const a = e.target.closest('[data-fa]')?.dataset.fa;
-    if (a === 'reset') { vals.flt = {}; renderFilters(); compute(); }
+    if (a === 'reset') { vals.flt = {}; save(); renderFilters(); board(); }
     if (a === 'save') {
       const name = ($('fname').value || '').trim() || `내 필터 ${Object.keys(loadSaved()).length + 1}`;
       const all = loadSaved(); all[name] = { ...(vals.flt || {}) };
@@ -364,7 +374,26 @@ function bindFilters() {
   });
 }
 
-// 종목 점수판: 마지막 달 기준 점수 표
+function renderWeights() {
+  const c = multiCfg();
+  $('wrow').innerHTML = `<span class="wl">종합점수 비중</span>${FACTORS.map(f => `<label class="chip${c.w[f.k] ? ' on' : ''}"><span>${f.l}</span><select data-ww="${f.k}" aria-label="${f.l} 비중">${[0, 1, 2, 3, 4, 5].map(x => `<option value="${x}"${+c.w[f.k] === x ? ' selected' : ''}>${x ? '×' + x : '안 씀'}</option>`).join('')}</select></label>`).join('')}`;
+}
+// 화면 전환: 백테스트 / 종목 찾기
+let view = 'bt';
+function showView(v, run = true) {
+  view = v; $('view-bt').hidden = v !== 'bt'; $('view-sc').hidden = v !== 'sc';
+  document.querySelectorAll('#views button').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === v));
+  try { history.replaceState(null, '', v === 'sc' ? '#screener' : location.pathname); } catch (e) { /* 무시 */ }
+  if (!run) return;
+  if (v === 'sc') { $('head').textContent = '종목 찾기'; renderFilters(); renderWeights(); board(); } else compute();
+}
+function bindViews() {
+  $('views').onclick = e => { const b = e.target.closest('[data-v]'); if (b) showView(b.dataset.v); };
+  $('wrow').addEventListener('change', e => { const t = e.target; if (!t.dataset.ww) return; const m = vals.multi = multiCfg(); m.w[t.dataset.ww] = +t.value; save(); renderWeights(); board(); });
+  $('sc2bt').onclick = () => { cat = 'factor'; cur.factor = 'multi'; renderCtl(); showView('bt'); window.scrollTo({ top: 0, behavior: 'smooth' }); };
+}
+
+// 종목 점수판: 가장 최근 달 기준 점수 표
 let boardSort = 'c', boardMore = 50, boardCols = 'core';
 const fx = (x, d) => (Number.isFinite(x) ? x.toFixed(d) : '–');
 const rv = (f, d) => (k, e) => fx(D[f][k]?.[e], d);
@@ -379,15 +408,17 @@ const COLS = {
     ['52주 고점', (k, e) => { const x = high52(k, e); return Number.isFinite(x) ? Math.round(x * 100) + '%' : '–'; }, '조지·황'], ['배당', rv('DY', 1)], ['배당증가', (k, e) => { const x = D.DGY[k]?.[e]; return Number.isFinite(x) ? x + '년' : '–'; }, '연속 증가 연수'],
     ['자사주', rv('BBY', 1), '자사주 매입 수익률(%)']] },
 };
-async function board(me, e, my) {
-  const box = $('board');
+let bseq = 0;
+async function board() {
+  const box = $('board'), my = ++bseq;
   if (!D.SK.length) { box.innerHTML = '<p class="small">종목 데이터가 없어요.</p>'; return; }
+  box.innerHTML = '<p class="small">점수를 계산하는 중…</p>';
   await ensureFields(SCORE_FIELDS);
-  if (my !== seq) return;
-  const cfg = me.cfg || { ...MULTI0, min: {}, flt: { ...(vals.flt || {}) } };
+  if (my !== bseq) return;
+  const e = D.N - 1, c0 = multiCfg(), cfg = { ...c0, flt: { ...(vals.flt || {}) } };
   const rows = rankAt(e, cfg);
   const total = Object.keys(factorScores(e, cfg.bySector)).length;
-  const held = new Set(Object.keys(lastHold || {}));
+  const held = new Set();
   const key = boardSort, val = r => (key === 'c' ? r[1] : r[2][key]);
   rows.sort((a, b) => (Number.isFinite(val(b)) ? val(b) : -1) - (Number.isFinite(val(a)) ? val(a) : -1));
   const [y, m] = D.dates[e], fmt = x => (Number.isFinite(x) ? Math.round(x) : '–');
@@ -396,7 +427,7 @@ async function board(me, e, my) {
   const cell = x => `<td class="sc" style="--s:${Number.isFinite(x) ? x : 0}">${fmt(x)}</td>`;
   const th = (k, l) => `<th><button type="button" data-bs="${k}" aria-pressed="${boardSort === k}">${l}</button></th>`;
   $('boardh').textContent = `종목 점수판 · ${y}년 ${m}월말`;
-  $('boardnote').textContent = `${me.cfg ? '지금 설정한 가중치·최소 점수·시총 범위' : '모든 점수를 같은 비중으로 본 종합점수'} 기준으로 ${total}개 중 ${rows.length}개가 통과했어요. ${me.cfg ? '' : '‘점수 조합(멀티팩터)’ 전략에서 기준을 바꿀 수 있어요. '}점수 머리글을 누르면 정렬돼요.`;
+  $('boardnote').textContent = `${total}개 중 ${rows.length}개 통과 · 머리글을 누르면 정렬돼요`;
   const cols = COLS[boardCols].c;
   box.innerHTML = `<div class="seg colsel" role="group" aria-label="보이는 지표">${Object.entries(COLS).map(([k, c]) => `<button type="button" data-bc="${k}" aria-pressed="${boardCols === k}">${c.l}</button>`).join('')}</div>
     <table class="board stack"><thead><tr><th>종목</th>${th('c', '종합')}${FACTORS.map(f => th(f.k, f.l)).join('')}${cols.map(([l, , tip]) => `<th${tip ? ` title="${tip}"` : ''}>${l}</th>`).join('')}</tr></thead><tbody>${rows.slice(0, boardMore).map(([k, c, sc]) =>
@@ -428,7 +459,6 @@ function bind() {
     if (t.id === 'sel') { cur[cat] = t.value; renderCtl(); compute(); return; }
     if (t.dataset.p) { const id = strat().id; (vals[id] = vals[id] || {})[t.dataset.p] = t.value; }
     if (t.dataset.univ) vals['__univ_' + D.market] = t.value;
-    queueMicrotask(() => { const r = document.getElementById('rule'); if (r && strat().pick) r.innerHTML = ruleHtml(strat()); });
     if (t.dataset.preset) {
       const p = PRESETS[+t.value]; if (!p) return;
       vals.multi = { ...MULTI0, w: { value: 0, growth: 0, quality: 0, safety: 0, momentum: 0, dividend: 0, ...p.w }, min: {}, n: p.n, reb: p.reb, capPct: p.capPct ?? '', bySector: false, wt: 'eq' };
@@ -446,98 +476,18 @@ function bind() {
     later();
   });
   $('board').onclick = e => {
-    const b = e.target.closest('[data-bs]'); if (b) { boardSort = b.dataset.bs; boardMore = 50; compute(); return; }
-    const c = e.target.closest('[data-bc]'); if (c) { boardCols = c.dataset.bc; compute(); return; }
-    if (e.target.id === 'boardmore') { boardMore += 50; compute(); }
+    const b = e.target.closest('[data-bs]'); if (b) { boardSort = b.dataset.bs; boardMore = 50; board(); return; }
+    const c = e.target.closest('[data-bc]'); if (c) { boardCols = c.dataset.bc; board(); return; }
+    if (e.target.id === 'boardmore') { boardMore += 50; board(); }
   };
   $('pin').onclick = () => { if (pins.length >= 3) pins.shift(); pins.push(build()); compute(); };
   $('legend').onclick = e => { const b = e.target.closest('[data-un]'); if (b) { pins.splice(+b.dataset.un, 1); compute(); } };
-  $('reset').onclick = () => { pins = []; vals = {}; cat = D.market === 'kr' ? 'factor' : 'alloc'; cur = { alloc: 'gem', factor: 'vm', tech: 'sma' }; setupYears(); $('cap').value = 1000; $('fee').value = .1; renderCtl(); compute(); };
+  $('reset').onclick = () => { pins = []; vals = {}; cat = D.market === 'kr' ? 'factor' : 'alloc'; cur = { alloc: 'gem', factor: 'vm', tech: 'sma' }; setupYears(); $('feeu').value = 'pct'; $('fee').value = .1; feeLabels(); renderCtl(); compute(); };
   const ax = l => { logY = l; $('log').setAttribute('aria-pressed', l); $('lin').setAttribute('aria-pressed', !l); draw(); };
+  $('feeu').onchange = () => { const amt = $('feeu').value === 'amt'; $('fee').value = amt ? (D.market === 'kr' ? 1500 : 1) : 0.1; feeLabels(); compute(); };
   $('lin').onclick = () => ax(false); $('log').onclick = () => ax(true);
 }
 
-
-// ---------- 30초 전략 만들기 (젠포트식 질문 카드) ----------
-const WZ = {
-  trade: { l: '종목 고르기', steps: [
-    { q: '얼마로<br>시작해 볼까요?', k: 'cap', o: [[100, '100만원', '가볍게 시험해 보기'], [1000, '1,000만원', '본격적으로 해 보기'], [10000, '1억원', '크게 굴려 보기']] },
-    { q: '어떤 회사를<br>담고 싶나요?', k: 'style', o: [['value', '저평가', 'PER·PBR이 낮은 회사'], ['quality', '우량', '돈 잘 벌고 빚이 적은 회사'], ['momentum', '상승세', '최근 주가가 강한 회사'], ['dividend', '배당', '배당을 많이 주는 회사']] },
-    { q: '얼마마다<br>종목을 바꿀까요?', k: 'reb', o: [[1, '매달', '자주 점검하고 교체'], [3, '석 달마다', '분기에 한 번 교체'], [12, '1년마다', '느긋하게 한 번 교체']] },
-    { q: '몇 종목에<br>나눠 담을까요?', k: 'n', o: [[5, '5종목', '확신 있는 곳에 집중'], [10, '10종목', '적당히 나눠 담기'], [20, '20종목', '넓게 흩어 담기']] }] },
-  alloc: { l: '자산배분', us: true, steps: [
-    { q: '얼마로<br>시작해 볼까요?', k: 'cap', o: [[1000, '1,000만원', '차근차근 나눠 담기'], [10000, '1억원', '본격적으로 나눠 담기'], [100000, '10억원', '크게 나눠 담기']] },
-    { q: '흔들림을 얼마나<br>견딜 수 있나요?', k: 'risk', o: [['agg', '공격적으로', '큰 하락도 견디고 더 높은 수익을 노려요'], ['mid', '균형 있게', '수익과 안정 사이 중간쯤'], ['safe', '안정적으로', '수익을 조금 덜어도 손실을 줄여요']] },
-    { q: '매달 추가로<br>넣을까요?', k: 'dca', o: [[0, '추가 없음', '처음 금액만 굴리기'], [30, '월 30만원', '조금씩 쌓아 가기'], [100, '월 100만원', '부지런히 쌓아 가기']] }] },
-  sector: { l: '업종 투자', us: true, steps: [
-    { q: '얼마로<br>시작해 볼까요?', k: 'cap', o: [[100, '100만원', '가볍게 시험해 보기'], [1000, '1,000만원', '본격적으로 해 보기'], [10000, '1억원', '크게 굴려 보기']] },
-    { q: '관심 업종을<br>골라 주세요', k: 'sec', o: SECTORS.map(([v, l]) => [v, l.replace(/\(.*\)/, ''), (l.match(/\((.*)\)/) || [])[1] || '']) },
-    { q: '업종 안에서<br>무엇을 고를까요?', k: 'mode', o: [['mom', '상승세', '최근 1년 많이 오른 종목'], ['cap', '대표 기업', '업종에서 덩치가 큰 회사'], ['low', '차분한 종목', '주가가 덜 흔들리는 종목']] }] },
-};
-const STYLE_W = { value: { value: 3, quality: 1 }, quality: { quality: 2, safety: 2, value: 1 }, momentum: { momentum: 3, quality: 1 }, dividend: { dividend: 3, safety: 1 } };
-let wz = { type: 'trade', step: 0, a: {} };
-const won = x => Math.round(x * 1e4).toLocaleString('ko-KR') + '원';
-
-function wzOpen() { wz = { type: wz.type && (!WZ[wz.type].us || D.market === 'us') ? wz.type : 'trade', step: 0, a: {} }; $('wiz').hidden = false; document.body.style.overflow = 'hidden'; wzRender(); $('wizclose').focus(); }
-function wzClose() { $('wiz').hidden = true; document.body.style.overflow = ''; }
-function wzRender() {
-  const T = WZ[wz.type], st = T.steps[wz.step];
-  $('wiztypes').innerHTML = Object.entries(WZ).filter(([, t]) => !t.us || D.market === 'us').map(([k, t]) => `<button type="button" data-wt="${k}" aria-pressed="${k === wz.type}">${t.l}</button>`).join('');
-  $('wizsteps').innerHTML = ['질문', '계산', '결과'].map((l, i) => `<span class="${i === 0 ? 'on' : ''}"><b>${i + 1}</b>${l}</span>`).join('');
-  $('wizq').innerHTML = st.q;
-  $('wizbody').innerHTML = `<div class="wcards${st.o.length > 4 ? ' many' : ''}">${st.o.map(([v, big, small]) => `<button type="button" class="wc" data-wv="${v}" aria-pressed="${String(wz.a[st.k]) === String(v)}"><b>${big}</b><span>${small}</span></button>`).join('')}</div>
-    ${D.market === 'kr' ? '<p class="small">한국 시장에서는 종목 고르기만 할 수 있어요(자산배분·업종 투자는 미국 데이터 기준).</p>' : ''}`;
-  $('wiznav').innerHTML = `${wz.step ? '<button type="button" class="btn" data-wn="prev">이전</button>' : ''}<button type="button" class="btn pri" data-wn="next"${wz.a[st.k] == null ? ' disabled' : ''}>${wz.step === T.steps.length - 1 ? '계산해 보기' : '다음'}</button>`;
-}
-async function wzRun() {
-  const T = WZ[wz.type], a = wz.a;
-  $('wizsteps').innerHTML = ['질문', '계산', '결과'].map((l, i) => `<span class="${i <= 1 ? 'on' : ''}"><b>${i + 1}</b>${l}</span>`).join('');
-  $('wizq').innerHTML = '과거 데이터로<br>계산하는 중 <em id="wizpct">0%</em>';
-  $('wiznav').innerHTML = '';
-  $('wizbody').innerHTML = `<div class="wfig"><svg id="wizsvg" role="img" aria-label="백테스트 진행 그래프"></svg></div><div class="wchips">${T.steps.map(st => { const o = st.o.find(x => String(x[0]) === String(a[st.k])); return `<span><b>${o[1].replace(',', '')}</b>${st.q.replace(/<br>/g, ' ').replace(/[?？]/, '')}</span>`; }).join('')}</div>`;
-  // 설정을 본 화면에 적용하고 계산
-  pins = []; $('cap').value = a.cap; $('dca').value = a.dca || 0; setupYears();
-  if (wz.type === 'trade') { cat = 'factor'; cur.factor = 'multi'; vals.multi = { ...MULTI0, w: { value: 0, growth: 0, quality: 0, safety: 0, momentum: 0, dividend: 0, ...STYLE_W[a.style] }, min: {}, n: a.n, reb: a.reb, capPct: '', bySector: false, wt: 'eq' }; }
-  if (wz.type === 'alloc') { cat = 'alloc'; cur.alloc = { agg: 'gem', mid: 'gtaa', safe: 'rp' }[a.risk]; }
-  if (wz.type === 'sector') { cat = 'factor'; cur.factor = 'sector'; vals.sector = { sec: a.sec, mode: a.mode, n: 10, reb: 3 }; }
-  renderCtl(); await compute();
-  const se = last.series[0], val = last.dca ? se.money : se.eq.map(x => x * last.cap), st = stats(se.eq, last.s);
-  // 그래프가 그려지는 모습
-  const svg = $('wizsvg'), W = svg.clientWidth || 600, H = svg.clientHeight || 220, n = val.length - 1;
-  const lo = Math.min(...val), hi = Math.max(...val), X = i => 8 + (W - 16) * i / n, Y = v => 10 + (H - 20) * (1 - (Math.log(v) - Math.log(lo)) / (Math.log(hi) - Math.log(lo) || 1));
-  const d = val.map((v, i) => (i ? 'L' : 'M') + X(i).toFixed(1) + ',' + Y(v).toFixed(1)).join('');
-  svg.innerHTML = `<line x1="8" x2="${W - 8}" y1="${Y(val[0])}" y2="${Y(val[0])}" stroke="var(--line)"/><path id="wizpath" d="${d}" fill="none" stroke="var(--teal)" stroke-width="2.5"/>`;
-  const path = $('wizpath'), len = path.getTotalLength ? path.getTotalLength() : 0, quick = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  await new Promise(res => {
-    const t0 = performance.now(), dur = quick ? 0 : 1800;
-    const tick = now => { const p = dur ? Math.min(1, (now - t0) / dur) : 1; if (len) { path.style.strokeDasharray = len; path.style.strokeDashoffset = len * (1 - p); } const el = $('wizpct'); if (el) el.textContent = `${Math.round(p * 100)}%`; p < 1 ? requestAnimationFrame(tick) : res(); };
-    requestAnimationFrame(tick);
-  });
-  const fin = val.at(-1), inv = last.dca ? last.invested.at(-1) : last.cap, [y0] = D.dates[last.s + 1], [y1, m1] = D.dates[last.e];
-  $('wizsteps').innerHTML = ['질문', '계산', '결과'].map((l, i) => `<span class="on"><b>${i + 1}</b>${l}</span>`).join('');
-  $('wizq').innerHTML = last.dca ? `원금 ${fmtW(inv)}을 넣었다면<br>지금 <em>${fmtW(fin)}</em>` : `${fmtW(last.cap)}으로 시작했다면<br>지금 <em>${fmtW(fin)}</em>`;
-  $('wizbody').innerHTML = `<p class="small">${esc(se.name)} · ${y0}년 1월 ~ ${y1}년 ${m1}월</p><div class="wcards res">
-    <div class="wc"><b>총 수익률</b><span>${y0}년 1월부터</span><strong class="${fin >= inv ? 'up' : 'dn'}">${pct(fin / inv - 1)}</strong></div>
-    <div class="wc"><b>연평균 수익률</b><span>CAGR</span><strong class="${st.cagr >= 0 ? 'up' : 'dn'}">${pct(st.cagr)}</strong></div>
-    <div class="wc"><b>최대 낙폭</b><span>MDD · 고점에서 가장 많이 빠진 폭</span><strong>${pct(st.mdd)}</strong></div></div>
-    <p class="small">과거 데이터로 계산한 결과예요. 미래 수익을 보장하지 않아요.${wz.type !== 'alloc' ? ' 지금 상장된 종목만으로 계산해서(생존 편향) 실제보다 좋게 나올 수 있어요.' : ''}</p>`;
-  $('wiznav').innerHTML = '<button type="button" class="btn" data-wn="again">처음부터 다시</button><button type="button" class="btn pri" data-wn="detail">이 전략 자세히 보기</button>';
-}
-function wzBind() {
-  $('wizopen').onclick = wzOpen; $('wizclose').onclick = wzClose;
-  $('wiz').addEventListener('keydown', e => { if (e.key === 'Escape') wzClose(); });
-  $('wiz').addEventListener('click', e => {
-    if (e.target.id === 'wiz') return wzClose();
-    const ty = e.target.closest('[data-wt]'); if (ty) { wz = { type: ty.dataset.wt, step: 0, a: {} }; return wzRender(); }
-    const c = e.target.closest('[data-wv]'); if (c) { const st = WZ[wz.type].steps[wz.step]; const o = st.o.find(x => String(x[0]) === c.dataset.wv); wz.a[st.k] = o[0]; return wzRender(); }
-    const n = e.target.closest('[data-wn]'); if (!n) return;
-    const T = WZ[wz.type], act = n.dataset.wn;
-    if (act === 'prev') { wz.step--; wzRender(); }
-    else if (act === 'next') { if (wz.step < T.steps.length - 1) { wz.step++; wzRender(); } else wzRun(); }
-    else if (act === 'again') { wz = { type: wz.type, step: 0, a: {} }; wzRender(); }
-    else if (act === 'detail') { wzClose(); $('fig').scrollIntoView({ behavior: 'smooth', block: 'start' }); }
-  });
-}
 
 async function switchMarket(m) {
   $('srcline').textContent = '데이터를 불러오는 중…';
@@ -547,15 +497,16 @@ async function switchMarket(m) {
   try { localStorage.setItem('qlab-mkt', D.market); } catch (e) { /* 무시 */ }
   pins = [];
   if (D.market === 'kr' && cat === 'alloc') cat = 'factor';
-  setupSource(); setupYears(); renderCtl(); renderFilters(); compute();
+  setupSource(); setupYears(); renderCtl(); renderFilters(); feeLabels();
+  if (view === 'sc') { $('head').textContent = '종목 찾기'; renderWeights(); board(); } else compute();
 }
 
 (async () => {
   let m = 'us'; try { m = localStorage.getItem('qlab-mkt') || 'us'; } catch (e) { /* 무시 */ }
   if (!ST[cat] && cat !== 'custom') cat = 'alloc';
-  bind(); wzBind(); bindFilters();
+  bind(); bindFilters(); bindViews();
   $('mkt').onclick = e => { const b = e.target.closest('button'); if (b && b.dataset.m !== D.market) switchMarket(b.dataset.m); };
+  view = location.hash === '#screener' ? 'sc' : 'bt';
   await switchMarket(m);
-  let seen = false; try { seen = !!localStorage.getItem('qlab-wiz'); localStorage.setItem('qlab-wiz', '1'); } catch (e) { /* 무시 */ }
-  if (!seen && !location.hash) wzOpen(); // 처음 온 사람에게는 30초 전략 만들기부터
+  showView(view, false);
 })();

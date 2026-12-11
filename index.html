@@ -10,12 +10,13 @@
 
 <header class="band top"><div class="in">
   <div class="brand"><i></i>퀀트 백테스트 랩 <span class="badge" id="badge">데이터 확인 중</span>
-    <button type="button" class="btn pri wizbtn" id="wizopen">질문으로 전략 만들기</button>
+    <span class="seg views" role="group" aria-label="화면" id="views"><button data-v="bt" aria-pressed="true">백테스트</button><button data-v="sc" aria-pressed="false">종목 찾기</button></span>
     <span class="seg mkt" role="group" aria-label="시장" id="mkt"><button data-m="us" aria-pressed="true">미국</button><button data-m="kr" aria-pressed="false">한국</button></span></div>
   <p class="small" id="mktmsg" hidden>한국 데이터를 아직 준비 중이에요. 미국 데이터로 보여드릴게요.</p>
   <h1 id="head">전략을 고르면 과거 결과를 바로 보여드려요</h1>
 </div></header>
 
+<div id="view-bt">
 <section class="band" style="padding-top:8px"><div class="in main">
   <div class="pic">
     <div class="charttop">
@@ -40,11 +41,11 @@
       <label class="f">종료 연도<select id="y1"></select></label>
     </div>
     <div class="row2">
-      <label class="f">초기 자금(만원)<input id="cap" type="number" min="10" step="10" value="1000" inputmode="numeric"></label>
-      <label class="f">매매 비용(%)<input id="fee" type="number" min="0" max="2" step="0.05" value="0.1" inputmode="decimal"></label>
+      <label class="f">매매 비용 단위<select id="feeu"><option value="pct">거래금액의 %</option><option value="amt">거래 1건당 금액</option></select></label>
+      <label class="f" id="feel">매매 비용(%)<input id="fee" type="number" min="0" step="0.05" value="0.1" inputmode="decimal"></label>
     </div>
-    <label class="f">매달 추가 투자(만원)<input id="dca" type="number" min="0" step="10" value="0" inputmode="numeric" placeholder="0이면 한 번에 투자"></label>
-    <label class="f">비교 기준(벤치마크)<select id="bm"></select></label>
+    <label class="f" id="acctl" hidden>계좌 규모<input id="acct" type="number" min="1" step="1" value="1000" inputmode="numeric"></label>
+    <label class="f">비교 기준<select id="bm"></select></label>
     <div class="btns"><button type="button" class="btn pri" id="pin">이 전략 고정해서 비교</button><button type="button" class="btn" id="reset">초기화</button></div>
     <p class="small" style="margin:8px 0 0">고정은 최대 3개까지. 조건을 바꾸면 그래프가 바로 다시 그려집니다.</p>
   </form>
@@ -67,10 +68,28 @@
   <ul class="hold" id="hold"></ul>
 </div></section>
 
+
+
 <section class="band" style="padding-top:0"><div class="in">
-  <h2 id="boardh">종목 점수판</h2>
+  <h2 id="tradesh">리밸런싱 매매 내역</h2>
+  <p id="tradesum" style="margin:-4px 0 8px"></p>
+  <div id="trades"></div>
+</div></section>
+
+<section class="band" style="padding-top:0"><div class="in">
+  <h2>월별 수익률</h2>
+  <div class="scroll"><table class="heat num" id="heat"></table></div>
+</div></section>
+
+</div>
+
+<div id="view-sc" hidden>
+<section class="band" style="padding-top:0"><div class="in">
   <div class="fbar" id="fbar"></div>
-  <p class="small" id="fnote" role="status">필터는 아래 점수판과 ‘점수 조합(멀티팩터)’ 전략에 함께 적용돼요.</p>
+  <div class="wrow" id="wrow"></div>
+  <p class="small" id="fnote" role="status">필터와 점수 비중은 ‘점수 조합(멀티팩터)’ 백테스트에도 그대로 쓰여요.</p>
+  <div class="btns"><button type="button" class="btn pri" id="sc2bt">이 조건으로 백테스트</button></div>
+  <h2 id="boardh" style="margin-top:18px">종목 점수판</h2>
   <p class="small" id="boardnote"></p>
   <div class="scroll" id="board"></div>
   <p class="small">점수는 그 달 비교 대상 종목 안에서의 백분위예요(100점 = 가장 좋음).</p>
@@ -99,17 +118,7 @@
     <p class="small">재무 값은 공시일 이후에만 반영해요(미국 SEC, 한국 DART 사업보고서는 다음 해 4월 1일부터).</p>
   </details>
 </div></section>
-
-<section class="band" style="padding-top:0"><div class="in">
-  <h2 id="tradesh">리밸런싱 매매 내역</h2>
-  <p id="tradesum" style="margin:-4px 0 8px"></p>
-  <div id="trades"></div>
-</div></section>
-
-<section class="band" style="padding-top:0"><div class="in">
-  <h2>월별 수익률</h2>
-  <div class="scroll"><table class="heat num" id="heat"></table></div>
-</div></section>
+</div>
 
 <footer class="band foot"><div class="in">
   <details><summary>데이터와 계산 방식</summary>
@@ -122,16 +131,6 @@
     <p class="small">투자 권유가 아닌 교육·연구용 시뮬레이션입니다. 과거 성과가 미래 수익을 보장하지 않습니다.</p>
   </details>
 </div></footer>
-
-<div class="wiz" id="wiz" hidden role="dialog" aria-modal="true" aria-labelledby="wizq">
-  <div class="wbox">
-    <div class="whead"><h2 id="wizq"></h2><div class="wside"><p>질문 몇 개로 나만의 전략 시험해 보기</p><div class="wtypes" id="wiztypes"></div></div>
-      <button type="button" class="wclose" id="wizclose" aria-label="닫기">✕</button></div>
-    <div class="wsteps" id="wizsteps"></div>
-    <div id="wizbody"></div>
-    <div class="wnav" id="wiznav"></div>
-  </div>
-</div>
 
 <script type="module" src="js/app.js"></script>
 </body></html>

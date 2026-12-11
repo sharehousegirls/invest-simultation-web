@@ -1,7 +1,7 @@
 // 종목 점수: 매달, 비교 대상 종목들 안에서의 백분위(0~100점, 높을수록 좋음)
 // 가치·성장·수익성·안정성·모멘텀·배당 6가지 + 가중 평균 종합점수
 import { D } from './data.js';
-import { vol } from './engine.js';
+import { vol, bigEnough } from './engine.js';
 
 export const FACTORS = [
   { k: 'value', l: '가치', d: 'PER·PBR·PSR·PEG·그레이엄 비율이 낮고 이익수익률·배당수익률이 높을수록 높은 점수' },
@@ -161,6 +161,7 @@ export function rankAt(t, cfg) {
   const rows = [];
   for (const [k, s] of Object.entries(sc)) {
     if (D.ALLOW && !D.ALLOW.has(k)) continue;
+    if (!bigEnough(k, t)) continue;
     if (top && !top.has(k)) continue;
     let ok = true;
     for (const f of FACTORS) { const m = cfg.min?.[f.k]; if (m !== '' && m != null && Number.isFinite(+m) && !(s[f.k] >= +m)) { ok = false; break; } }
