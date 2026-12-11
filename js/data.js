@@ -9,14 +9,14 @@ export const ETF_NAMES = {
 export const D = {};
 // 시장별 설정: 기본 비교 자산, 현금 자산, 통화 단위, 대상 설명, 재무 시작 시점
 const MARKETS = {
-  us: { DEF: 'SPY', CASH: 'SHY', CUR: '달러', CAPU: '십억달러', UNIV: 'S&P 500 종목', FUND_FROM: '2010년 무렵' },
+  us: { DEF: 'SPY', CASH: 'SHY', CUR: '달러', CAPU: '십억달러', UNIV: '미국 상장 종목', FUND_FROM: '2010년 무렵' },
   kr: { DEF: 'KODEX200', CASH: 'CASH', CUR: '원', CAPU: '십억원', UNIV: '코스피·코스닥 종목', FUND_FROM: '2016년 4월' },
 };
 let VER = 0;
 function reset(market) {
   for (const k of Object.keys(D)) delete D[k];
   D.VER = ++VER; // 데이터가 바뀌었음을 점수 캐시 등에 알림
-  Object.assign(D, { market, source: 'sample', updated: null, dates: [], N: 0, P: {}, R: {}, ETF: [], SK: [], NAME: {}, SECTOR: {},
+  Object.assign(D, { market, source: 'sample', updated: null, dates: [], N: 0, P: {}, R: {}, ETF: [], SK: [], NAME: {}, SECTOR: {}, IDX: {},
     PER: {}, PBR: {}, CAP: {}, ROE: {}, BPS: {}, EPS: {}, DEBT: {}, DY: {} }, MARKETS[market] || MARKETS.us);
   loaded.clear();
 }
@@ -50,7 +50,7 @@ function useReal(meta, px) {
     if (!px[k]) continue;
     D.SK.push(k);
     D.NAME[k] = s.n || k;
-    D.SECTOR[k] = s.s || '';
+    D.SECTOR[k] = s.s || ''; D.IDX[k] = s.u ?? 1;
     D.P[k] = px[k].map(num);
   }
   for (const f in FKEY) for (const k of D.SK) D[FKEY[f]][k] = [];

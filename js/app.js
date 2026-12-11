@@ -43,7 +43,7 @@ function setupSource() {
     : '가상 샘플 데이터 — 실제 데이터가 아직 수집되지 않아, 하락장을 흉내 낸 연습용 시세로 보여주고 있어요.';
   $('srcdetail').textContent = !real ? '샘플 데이터는 ETF 10종과 가상 종목 40개의 2003–2025년 월간 시세를 브라우저에서 생성한 것입니다.'
     : kr ? '시세: Yahoo Finance 수정주가. 재무: 금융감독원 OpenDART 사업보고서 주요계정(연결 우선), 다음 해 4월 1일부터 반영. 종목은 네이버 증권 시가총액 순위 기준 현재 코스피·코스닥 각 상위 100개(보통주)라 생존 편향이 있습니다. 현금은 수익 0%로 계산합니다.'
-    : `시세: ${D.meta?.price_source || 'Yahoo Finance'} 배당·분할 반영 수정주가. 재무: ${D.meta?.fundamental_source || 'SEC EDGAR'} 공시값. 종목 유니버스는 현재 S&P 500 구성 종목이라 과거에 상장폐지·편출된 종목이 빠진 생존 편향이 있습니다.`;
+    : `시세: ${D.meta?.price_source || 'Yahoo Finance'} 배당·분할 반영 수정주가. 재무: ${D.meta?.fundamental_source || 'SEC EDGAR'} 공시값. 종목: ${D.meta?.universe || 'S&P 500'}. 지금 상장된 종목만 있어 과거에 상장폐지된 종목이 빠진 생존 편향이 있습니다.`;
 }
 
 function renderCtl() {
@@ -66,8 +66,8 @@ function renderCtl() {
     <p class="desc">${s.desc}${cat === 'factor' ? ` <span class="small">대상: ${D.source === 'real' ? `${D.UNIV} ${D.SK.length}개` : '가상 종목 40개'}${D.source === 'real' && (s.needs || []).length ? (s.custom ? ` · 재무 점수(가치·성장·수익성·배당)는 ${D.FUND_FROM}부터 있어, 그 전에는 모멘텀·안정성 점수로만 고릅니다` : ` · 재무 지표는 ${D.FUND_FROM}부터 있어 그 이전 기간은 현금으로 계산됩니다`) : ''}</span>` : ''}</p>
     <p class="desc warn" id="fundwarn"${noFund ? '' : ' hidden'}>이 전략에 필요한 재무 데이터가 아직 없어 결과가 현금으로 표시됩니다.</p>`;
   const v = vals[s.id] || {};
-  if (s.custom) { $('params').innerHTML = (cat === 'factor' && D.market === 'kr' ? univSel() : '') + multiPanel(); return; }
-  const univ = cat === 'factor' && D.market === 'kr' ? `<label class="f">대상 시장<select data-univ="1">${[['all', '코스피+코스닥 전체'], ['KOSPI', '코스피만'], ['KOSDAQ', '코스닥만']].map(o => `<option value="${o[0]}"${(vals.__univ || 'all') === o[0] ? ' selected' : ''}>${o[1]}</option>`).join('')}</select></label>` : '';
+  if (s.custom) { $('params').innerHTML = univSel() + multiPanel(); return; }
+  const univ = cat === 'factor' ? univSel() : '';
   $('params').innerHTML = univ + s.ps.map(p0 => {
     const p = { ...p0, l: p0.l.replace('십억달러', D.CAPU).replace('(달러)', `(${D.CUR})`) };
     const val = v[p.k] ?? p.v;
@@ -81,7 +81,18 @@ function renderWarn() {
   const w = document.getElementById('fundwarn'); if (!w) return;
   const s = strat(); w.hidden = !(cat === 'factor' && (s.needs || []).length && !hasFund(s.id));
 }
-const univSel = () => `<label class="f">대상 시장<select data-univ="1">${[['all', '코스피+코스닥 전체'], ['KOSPI', '코스피만'], ['KOSDAQ', '코스닥만']].map(o => `<option value="${o[0]}"${(vals.__univ || 'all') === o[0] ? ' selected' : ''}>${o[1]}</option>`).join('')}</select></label>`;
+const UNIV_OPTS = {
+  kr: [['all', '코스피+코스닥 전체'], ['KOSPI', '코스피만'], ['KOSDAQ', '코스닥만']],
+  us: [['all', '미국 전체(시총 3억 달러 이상)'], ['SP500', 'S&P 500만'], ['NOTSP', 'S&P 500 제외(중소형)']],
+};
+const univKey = () => { const u = vals['__univ_' + D.market] || 'all'; return UNIV_OPTS[D.market]?.some(o => o[0] === u) ? u : 'all'; };
+const univSel = () => D.source !== 'real' ? '' : `<label class="f">대상 종목<select data-univ="1">${UNIV_OPTS[D.market].map(o => `<option value="${o[0]}"${univKey() === o[0] ? ' selected' : ''}>${o[1]}</option>`).join('')}</select></label>`;
+function univAllow() {
+  const u = univKey();
+  if (u === 'all') return [null, ''];
+  const f = { KOSPI: k => D.SECTOR[k] === 'KOSPI', KOSDAQ: k => D.SECTOR[k] === 'KOSDAQ', SP500: k => D.IDX[k] === 1, NOTSP: k => D.IDX[k] === 0 }[u];
+  return [new Set(D.SK.filter(f)), ' · ' + UNIV_OPTS[D.market].find(o => o[0] === u)[1]];
+}
 function multiPanel() {
   const c = multiCfg(), opt = (arr, cur) => arr.map(([v, l]) => `<option value="${v}"${String(cur) === String(v) ? ' selected' : ''}>${l}</option>`).join('');
   return `<table class="mf"><thead><tr><th>점수</th><th>가중치</th><th>최소 점수</th></tr></thead><tbody>${FACTORS.map(f => `<tr title="${f.d}">
@@ -109,9 +120,7 @@ function build(over = {}) {
   if (s.custom) {
     const c = { ...multiCfg(), ...over };
     c.n = +c.n; c.reb = +c.reb; c.bySector = !!c.bySector;
-    const u = cat === 'factor' && D.market === 'kr' ? (vals.__univ || 'all') : 'all';
-    const allow = u === 'all' ? null : new Set(D.SK.filter(k => D.SECTOR[k] === u));
-    const tag = (u === 'all' ? '' : ` · ${u === 'KOSPI' ? '코스피' : '코스닥'}`) + ` · ${c.n}종목`;
+    const [allow, ut] = univAllow(), tag = ut + ` · ${c.n}종목`;
     return { name: s.name + tag, reb: c.reb, needs: s.needs, cfg: c,
       wf: () => { const f = s.fn(c); return t => { D.ALLOW = allow; const w = f(t); D.ALLOW = null; return w; }; } };
   }
@@ -124,9 +133,7 @@ function build(over = {}) {
   });
   if (p.f != null && p.s != null && p.f >= p.s) p.s = p.f + 1;
   // 한국 팩터: 대상 시장 제한(코스피/코스닥). 전략마다 자기 범위를 기억해 고정 비교에도 그대로 쓰인다.
-  const u = cat === 'factor' && D.market === 'kr' ? (vals.__univ || 'all') : 'all';
-  const allow = u === 'all' ? null : new Set(D.SK.filter(k => D.SECTOR[k] === u));
-  const tag = u === 'all' ? '' : ` · ${u === 'KOSPI' ? '코스피' : '코스닥'}`;
+  const [allow, tag] = cat === 'factor' ? univAllow() : [null, ''];
   return { name: s.name + (p.a ? ' · ' + p.a : '') + tag, reb: +(p.reb || 1), needs: s.needs || [],
     wf: () => { const f = s.fn(p); return t => { D.ALLOW = allow; const w = f(t); D.ALLOW = null; return w; }; } };
 }
@@ -285,7 +292,7 @@ function bind() {
     const t = e.target;
     if (t.id === 'sel') { cur[cat] = t.value; renderCtl(); compute(); return; }
     if (t.dataset.p) { const id = strat().id; (vals[id] = vals[id] || {})[t.dataset.p] = t.value; }
-    if (t.dataset.univ) vals.__univ = t.value;
+    if (t.dataset.univ) vals['__univ_' + D.market] = t.value;
     if (t.dataset.mw || t.dataset.mm || t.dataset.mo) {
       const m = vals.multi = multiCfg();
       if (t.dataset.mw) m.w[t.dataset.mw] = +t.value;
