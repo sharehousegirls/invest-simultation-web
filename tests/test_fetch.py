@@ -80,6 +80,15 @@ def test_merge_tags_and_liabilities_fallback():
     assert math.isclose(out["per"][0], 50e9 / 9e9)  # 주식수 대안(가중평균) 사용
 
 
+def test_dividend_yield():
+    idx = pd.date_range("2020-01-01", "2021-03-31", freq="B")
+    df = pd.DataFrame({"Close": 100.0, "Dividends": 0.0}, index=idx)
+    for d in ["2020-03-16", "2020-06-15", "2020-09-15", "2020-12-15"]:
+        df.loc[d, "Dividends"] = 1.0
+    dy = fd.monthly_dy(df, ["2020-02", "2020-12", "2021-03"])
+    assert dy == [0.0, 4.0, 3.0], dy  # 2021-03: 2020-03-16 배당이 365일 밖으로
+
+
 if __name__ == "__main__":
     for name, f in list(globals().items()):
         if name.startswith("test_"):

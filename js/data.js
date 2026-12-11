@@ -12,10 +12,12 @@ const MARKETS = {
   us: { DEF: 'SPY', CASH: 'SHY', CUR: '달러', CAPU: '십억달러', UNIV: 'S&P 500 종목', FUND_FROM: '2010년 무렵' },
   kr: { DEF: 'KODEX200', CASH: 'CASH', CUR: '원', CAPU: '십억원', UNIV: '코스피·코스닥 종목', FUND_FROM: '2016년 4월' },
 };
+let VER = 0;
 function reset(market) {
   for (const k of Object.keys(D)) delete D[k];
+  D.VER = ++VER; // 데이터가 바뀌었음을 점수 캐시 등에 알림
   Object.assign(D, { market, source: 'sample', updated: null, dates: [], N: 0, P: {}, R: {}, ETF: [], SK: [], NAME: {}, SECTOR: {},
-    PER: {}, PBR: {}, CAP: {}, ROE: {}, BPS: {}, EPS: {}, DEBT: {} }, MARKETS[market] || MARKETS.us);
+    PER: {}, PBR: {}, CAP: {}, ROE: {}, BPS: {}, EPS: {}, DEBT: {}, DY: {} }, MARKETS[market] || MARKETS.us);
   loaded.clear();
 }
 
@@ -31,7 +33,7 @@ function finish() {
   for (const k of D.ETF) D.NAME[k] = D.NAME[k] || ETF_NAMES[k] || k;
 }
 
-const FKEY = { per: 'PER', pbr: 'PBR', cap: 'CAP', roe: 'ROE', bps: 'BPS', eps: 'EPS', debt: 'DEBT' };
+const FKEY = { per: 'PER', pbr: 'PBR', cap: 'CAP', roe: 'ROE', bps: 'BPS', eps: 'EPS', debt: 'DEBT', dy: 'DY' };
 let BASE = 'data/us/';
 const loaded = new Set();
 reset('us');
@@ -65,7 +67,7 @@ export async function ensureFields(fields) {
       if (!r.ok) throw new Error(f);
       const j = await r.json();
       for (const k of D.SK) D[FKEY[f]][k] = j[k] ? j[k].map(num) : [];
-      loaded.add(f);
+      loaded.add(f); D.VER = ++VER;
     } catch (e) { /* 필드 없음: 빈 값 유지 */ }
   }));
 }
@@ -92,13 +94,14 @@ function useSample() {
   for (let i = 1; i <= 40; i++) {
     const k = 'S' + String(i).padStart(2, '0'); D.SK.push(k); D.NAME[k] = '가상 종목 ' + k;
     const b = .7 + .7 * rnd(), sz = gs(); let v = gs();
-    R[k] = new Array(N).fill(0); D.PER[k] = []; D.PBR[k] = []; D.CAP[k] = []; D.ROE[k] = []; D.BPS[k] = []; D.EPS[k] = []; D.DEBT[k] = [];
+    R[k] = new Array(N).fill(0); D.PER[k] = []; D.PBR[k] = []; D.CAP[k] = []; D.ROE[k] = []; D.BPS[k] = []; D.EPS[k] = []; D.DEBT[k] = []; D.DY[k] = [];
+    const dy0 = Math.max(0, 1.5 + 1.2 * gs());
     const q = gs(), lev = 40 + 60 * rnd(); // 수익성(ROE) 성향, 부채비율 성향
     for (let t = 0; t < N; t++) {
       if (t > 0) R[k][t] = Math.max(-.6, b * mk[t] + .004 * v - .0022 * sz + .065 * gs());
       v = .97 * v + .24 * gs();
       D.PER[k][t] = Math.exp(2.7 - .35 * v + .15 * gs()); D.PBR[k][t] = Math.exp(.5 - .35 * v + .15 * gs());
-      D.ROE[k][t] = 100 * D.PBR[k][t] / D.PER[k][t] + 2 * q; D.DEBT[k][t] = Math.max(5, lev * (1 + .1 * gs()));
+      D.ROE[k][t] = 100 * D.PBR[k][t] / D.PER[k][t] + 2 * q; D.DY[k][t] = Math.max(0, dy0 + .3 * v); D.DEBT[k][t] = Math.max(5, lev * (1 + .1 * gs()));
     }
     D.P[k] = [100]; for (let t = 1; t < N; t++) D.P[k][t] = D.P[k][t - 1] * (1 + R[k][t]);
     for (let t = 0; t < N; t++) {
