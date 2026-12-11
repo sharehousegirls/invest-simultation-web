@@ -24,6 +24,7 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parent.parent
 OUT_DIR = ROOT / "data" / "us"
 UNIVERSE = ROOT / "data" / "universe_us.csv"  # ticker,name,sector (자동 갱신, 실패 시 이 파일 사용)
+MULTI_CLASS = {"BRK-B", "BF-B"}
 FIELDS = {"per": 2, "pbr": 3, "roe": 1, "bps": 2, "eps": 2, "debt": 1, "cap": 2}  # 필드: 소수 자리
 
 ETFS = ["SPY", "QQQ", "EFA", "EEM", "VNQ", "TLT", "IEF", "SHY", "GLD", "DBC"]
@@ -201,8 +202,11 @@ def fundamentals(facts: dict, months: list[str], raw: pd.Series) -> dict[str, li
         s, n, e, l = asof(sh, d), asof(ni, d), asof(eq, d), asof(li, d)
         mc = px * s if ok(px) and ok(s) else math.nan
         out["cap"].append(mc / 1e9 if ok(mc) else None)
-        out["per"].append(mc / n if ok(mc) and ok(n) and n > 0 else None)
-        out["pbr"].append(mc / e if ok(mc) and ok(e) and e > 0 else None)
+        per = mc / n if ok(mc) and ok(n) and n > 0 else None
+        pbr = mc / e if ok(mc) and ok(e) and e > 0 else None
+        # 주식수 단위 오류 등으로 생긴 비정상 값은 버린다
+        out["per"].append(per if per is None or 0.5 <= per <= 2000 else None)
+        out["pbr"].append(pbr if pbr is None or 0.02 <= pbr <= 500 else None)
         out["roe"].append(n / e * 100 if ok(n) and ok(e) and e > 0 else None)
         out["bps"].append(e / s if ok(e) and ok(s) and s > 0 else None)
         out["eps"].append(n / s if ok(n) and ok(s) and s > 0 else None)
@@ -216,9 +220,9 @@ SEC_DIAG: dict = {"requests": 0, "ok": 0, "status": {}, "errors": []}
 def sec_get(url: str):
     import requests
 
-    for attempt in range(3):
+    for attempt in range(5):
         try:
-            r = requests.get(url, headers={"User-Agent": SEC_UA, "Accept-Encoding": "gzip"}, timeout=30)
+            r = requests.get(url, headers={"User-Agent": SEC_UA, "Accept-Encoding": "gzip"}, timeout=60)
             SEC_DIAG["requests"] += 1
             SEC_DIAG["status"][str(r.status_code)] = SEC_DIAG["status"].get(str(r.status_code), 0) + 1
             if r.status_code == 200:
@@ -226,6 +230,9 @@ def sec_get(url: str):
                 return r.json()
             if r.status_code == 404:
                 return None
+            if r.status_code == 429:  # 속도 제한: 충분히 쉬고 다시
+                time.sleep(15 * (attempt + 1))
+                continue
             print(f"  sec HTTP {r.status_code}: {url}", file=sys.stderr)
             if "body" not in SEC_DIAG:
                 import re as _re
@@ -316,9 +323,11 @@ def main() -> int:
             continue
         fund = {k: [None] * len(months) for k in FIELDS}
         c = cik.get(t.upper()) or cik.get(t.replace("-", ".").upper()) or cik.get(t.replace("-", "").upper())
+        if t in MULTI_CLASS:  # 가격이 크게 다른 주식 클래스가 섞여 시가총액을 정확히 못 구함
+            c = None
         if c:
             facts = sec_get(f"https://data.sec.gov/api/xbrl/companyfacts/CIK{c:010d}.json")
-            time.sleep(0.12)
+            time.sleep(0.25)
             if facts:
                 try:
                     fund = fundamentals(facts, months, raw)
@@ -330,7 +339,7 @@ def main() -> int:
                     g = facts.get("facts", {}).get("us-gaap", {})
                     missing[t] = sorted(k for k in g if "NetIncome" in k or "ProfitLoss" in k)[:8]
         else:
-            missing[t] = ["no CIK"]
+            missing[t] = ["no CIK" if t not in MULTI_CLASS else "multi-class"]
         stocks[t] = {"n": info[t][1], "s": info[t][2], "px": px, **{f: [rnd(v, nd) for v in fund[f]] for f, nd in FIELDS.items()}}
         print(f"  {t}: {sum(v is not None for v in px)} months, PER {sum(v is not None for v in stocks[t]['per'])}")
 
