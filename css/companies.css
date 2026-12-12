@@ -26,6 +26,7 @@
 .score-pill{font-weight:800;color:var(--teal)}
 .more-btn{width:100%;margin-top:10px}
 .company-detail{position:sticky;top:12px;min-height:260px}
+.detail-subhead{font-size:15px;margin:14px 0 6px}.detail-foot{margin:12px 0 0}
 .detail-title{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
 .detail-title h2{font-size:23px;margin:0 0 3px}
 .detail-title p{margin:0;color:var(--mute);font-size:13px}
