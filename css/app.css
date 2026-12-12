@@ -131,3 +131,9 @@ h2{font-size:clamp(22px,2.6vw,30px);line-height:1.15;margin-bottom:14px}
 .wrow{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:10px 0 4px}.wl{font-size:14px;font-weight:700;margin-right:4px}
 #view-sc{padding:0 max(5vw,16px) 40px}#view-sc>*{max-width:1240px;margin-left:auto;margin-right:auto}
 [hidden]{display:none!important}
+
+/* 주요 페이지 탐색 */
+.page-nav{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.page-nav a,.page-nav span{display:inline-flex;align-items:center;min-height:36px;padding:0 10px;border:1px solid var(--line);border-radius:3px;color:var(--ink);text-decoration:none;font-size:13px;font-weight:600}
+.page-nav a:hover{background:var(--ink);color:var(--bg)}
+.page-nav span{color:var(--mute);border-style:dashed}
