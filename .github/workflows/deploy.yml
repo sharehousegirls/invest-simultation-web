@@ -32,6 +32,8 @@ jobs:
         run: node tests/smoke.mjs
       - name: Saved filter regression test
         run: node tests/filter-storage.mjs
+      - name: Saved filter export test
+        run: node tests/filter-export.mjs
 
   deploy:
     needs: test
