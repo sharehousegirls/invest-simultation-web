@@ -4,6 +4,7 @@ import { STRATEGIES as ST, customStrategy, SECTORS } from './strategies.js';
 import { FACTORS, SCORE_FIELDS, factorScores, rankAt, composite, peg, graham, trend, pegy, acqMult, high52, grahamDef, buffett, FILTERS } from './scores.js';
 // ChatGPT: 저장한 필터의 저장소 접근을 별도 모듈로 관리합니다.
 import { readSavedFilters, saveNamedFilter, deleteNamedFilter, getNamedFilter } from './filter-storage.js';
+import { buildSavedFilterCsv } from './filter-export.js';
 
 // 점수 조합 전략 설정(기본값)
 const MULTI0 = { w: { value: 1, growth: 1, quality: 1, safety: 1, momentum: 1, dividend: 0 }, min: {}, bySector: false, capPct: '', n: 10, wt: 'eq', reb: 1 };
@@ -353,7 +354,8 @@ function renderFilters() {
   $('fbar').innerHTML = `<div class="chips">${FILTERS.map(chip).join('')}</div>
     <div class="fact">${n ? `<button type="button" class="linkbtn" data-fa="reset">필터 ${n}개 모두 풀기</button>` : ''}
       <span class="fsave"><input id="fname" type="text" maxlength="20" placeholder="내 필터 이름" aria-label="저장할 필터 이름"><button type="button" class="btn" data-fa="save"${n ? '' : ' disabled'}>필터 저장</button></span>
-      ${names.length ? `<label class="chip mine"><span>내 필터</span><select data-fa="load"><option value="">불러오기</option>${names.map(x => `<option value="${esc(x)}"${x === selectedSavedFilter ? ' selected' : ''}>${esc(x)}</option>`).join('')}</select></label><button type="button" class="linkbtn" data-fa="del" title="선택한 내 필터 지우기">지우기</button>` : ''}</div>`;
+      ${names.length ? `<label class="chip mine"><span>내 필터</span><select data-fa="load"><option value="">불러오기</option>${names.map(x => `<option value="${esc(x)}"${x === selectedSavedFilter ? ' selected' : ''}>${esc(x)}</option>`).join('')}</select></label><button type="button" class="linkbtn" data-fa="del" title="선택한 내 필터 지우기">지우기</button><button type="button" class="btn" data-fa="export"${selectedSavedFilter ? '' : ' disabled'}>선택 필터 + 종목 CSV 저장</button>` : ''}</div>
+    ${names.length ? '<p class="small">CSV 파일은 Excel, Google Sheets, 한셀에서 열 수 있습니다.</p>' : ''}`;
 }
 function bindFilters() {
   $('fbar').addEventListener('change', e => {
@@ -387,6 +389,7 @@ function bindFilters() {
       renderFilters();
       $('fnote').textContent = `‘${name}’ 필터를 저장했어요. 이 브라우저에서만 사용할 수 있어요.`;
     }
+    if (a === 'export') { exportSavedFilter(); return; }
     if (a === 'del') {
       const sel = $('fbar').querySelector('[data-fa="load"]');
       const name = selectedSavedFilter || sel?.value || '';
@@ -402,6 +405,45 @@ function bindFilters() {
       $('fnote').textContent = `‘${name}’ 필터를 삭제했어요.`;
     }
   });
+}
+
+async function exportSavedFilter() {
+  const name = selectedSavedFilter || $('fbar').querySelector('[data-fa="load"]')?.value || '';
+  const saved = getNamedFilter(name);
+  if (!saved) { $('fnote').textContent = '내보낼 필터를 먼저 선택해 주세요.'; return; }
+  try {
+    await ensureFields(SCORE_FIELDS);
+    const e = D.N - 1, y = D.dates[e][0], m = D.dates[e][1], cfg0 = multiCfg();
+    const cfg = { ...cfg0, flt: { ...saved } };
+    const rows = rankAt(e, cfg);
+    const filterRows = FILTERS.filter(f => saved[f.k] !== '' && saved[f.k] != null).map(f => {
+      const value = f.sel
+        ? (SECTORS.find(([v]) => String(v) === String(saved[f.k]))?.[1] || saved[f.k])
+        : (f.o?.[Number(saved[f.k])]?.[0] || saved[f.k]);
+      return [f.l, value];
+    });
+    const weights = FACTORS.map(f => [f.l, +cfg0.w[f.k] || 0]);
+    const csv = buildSavedFilterCsv({
+      name: name, market: D.market === 'kr' ? '한국' : '미국',
+      date: y + '-' + String(m).padStart(2, '0'),
+      universe: univLabel(), filters: filterRows, weights: weights,
+      rows: rows.map(([k, score, sc]) => ({
+        ticker: k, company: D.NAME[k] || k, score: score,
+        factors: FACTORS.map(f => sc[f.k]),
+      })),
+      factorLabels: FACTORS.map(f => f.l),
+    });
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob), link = document.createElement('a');
+    const safeName = name.replace(/[\\/:*?"<>|]/g, '_').slice(0, 40) || 'saved-filter';
+    link.href = url;
+    link.download = safeName + '_' + D.market + '_' + y + String(m).padStart(2, '0') + '.csv';
+    document.body.appendChild(link); link.click(); link.remove(); URL.revokeObjectURL(url);
+    $('fnote').textContent = '‘' + name + '’ 필터 조건과 통과 종목 ' + rows.length + '개를 CSV로 저장했어요. (현재 점수 비중 기준)';
+  } catch (error) {
+    console.error('필터 내보내기 실패', error);
+    $('fnote').textContent = '내보내기에 실패했어요. 데이터가 준비됐는지 확인한 뒤 다시 시도해 주세요.';
+  }
 }
 
 function renderWeights() {
