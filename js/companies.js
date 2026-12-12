@@ -29,7 +29,7 @@ function currentRows() {
   const rows = allRows.filter(r => {
     if (q && !r.key.toLowerCase().includes(q) && !r.name.toLowerCase().includes(q)) return false;
     if (sector && D.SECTOR[r.key] !== sector) return false;
-    if (Number.isFinite(minScore) && r.total < minScore) return false;
+    if (minScore > 0 && (!Number.isFinite(r.total) || r.total < minScore)) return false;
     return true;
   });
   const metric = r => sort === 'cap' ? r.cap : sort === 'roe' ? r.roe : sort === 'per' ? (Number.isFinite(r.per) && r.per > 0 ? -r.per : -Infinity) : sort === 'momentum' ? r.factors.momentum : r.total;
@@ -61,13 +61,18 @@ function renderList() {
 function priceChart(key) {
   const p = D.P[key] || [];
   const start = Math.max(0, latest - 59);
-  const values = p.slice(start, latest + 1).map((v, i) => ({ i, v })).filter(x => Number.isFinite(x.v) && x.v > 0);
+  const sample = p.slice(start, latest + 1);
+  const values = sample.filter(v => Number.isFinite(v) && v > 0);
   if (values.length < 2) return '<p class="small">표시할 주가 데이터가 부족합니다.</p>';
-  const lo = Math.min(...values.map(x => x.v)), hi = Math.max(...values.map(x => x.v));
+  const lo = Math.min(...values), hi = Math.max(...values);
   const w = 640, h = 126, pad = 8;
-  const x = i => pad + (w - pad * 2) * i / Math.max(1, p.slice(start, latest + 1).length - 1);
+  const x = i => pad + (w - pad * 2) * i / Math.max(1, sample.length - 1);
   const y = v => h - pad - (h - pad * 2) * (v - lo) / Math.max(1e-9, hi - lo);
-  const d = values.map((o, i) => (i ? 'L' : 'M') + x(o.i).toFixed(1) + ',' + y(o.v).toFixed(1)).join(' ');
+  const d = sample.map((v, i) => {
+    if (!(Number.isFinite(v) && v > 0)) return '';
+    const prev = sample[i - 1];
+    return (i === 0 || !(Number.isFinite(prev) && prev > 0) ? 'M' : 'L') + x(i).toFixed(1) + ',' + y(v).toFixed(1);
+  }).filter(Boolean).join(' ');
   const first = D.dates[start], last = D.dates[latest];
   return `<svg class="detail-chart" viewBox="0 0 ${w} ${h}" role="img" aria-label="최근 60개월 주가 추이">
     <line x1="8" y1="${h - 8}" x2="${w - 8}" y2="${h - 8}" stroke="var(--line)"/>
@@ -141,13 +146,13 @@ function buildRows() {
       cap: D.CAP[key]?.[latest], per: D.PER[key]?.[latest], roe: D.ROE[key]?.[latest] };
   });
   initSectorOptions();
-  allRows.sort((a, b) => (b.total ?? -1) - (a.total ?? -1));
+  allRows.sort((a, b) => (Number.isFinite(b.total) ? b.total : -Infinity) - (Number.isFinite(a.total) ? a.total : -Infinity));
   activeKey = allRows[0]?.key || null;
   renderList(); renderCompare();
 }
 
 async function switchMarket(next) {
-  market = next;
+  market = next; compareKeys = []; activeKey = null;
   $('data-status').textContent = '시장 데이터와 재무지표를 불러오는 중…';
   document.querySelectorAll('[data-market]').forEach(b => b.setAttribute('aria-pressed', b.dataset.market === market));
   const ok = await loadData(market);
