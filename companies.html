@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="description" content="미국·한국 상장기업을 재무지표와 팩터 점수로 탐색하고 비교하는 무료 기업 발굴 도구.">
+  <title>기업 발굴 | 퀀트 투자 연구소</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Libre+Franklin:wght@400;600;800&family=Noto+Sans+KR:wght@400;600;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/app.css">
+  <link rel="stylesheet" href="css/companies.css">
+</head>
+<body>
+<header class="band top">
+  <div class="in">
+    <div class="brand">
+      <i></i>퀀트 투자 연구소
+      <nav class="page-nav" aria-label="주요 페이지">
+        <a href="companies.html" aria-current="page">기업 발굴</a>
+        <a href="index.html">과거 백테스트</a>
+        <span aria-disabled="true" title="개발 예정">현재 시뮬레이션 · 개발 예정</span>
+      </nav>
+      <span class="seg mkt" id="market" role="group" aria-label="시장">
+        <button type="button" data-market="us" aria-pressed="true">미국</button>
+        <button type="button" data-market="kr" aria-pressed="false">한국</button>
+      </span>
+    </div>
+    <h1 id="page-title">기업을 찾고, 재무를 확인하고, 비교하세요</h1>
+    <p class="company-lead">현재 확보된 시장·재무 데이터를 바탕으로 종목을 탐색합니다. 점수는 같은 시장 내 상대평가이며 매수 추천이 아닙니다.</p>
+    <p class="small" id="data-status" role="status">데이터를 불러오는 중…</p>
+  </div>
+</header>
+
+<main class="band company-main">
+  <div class="in">
+    <section class="company-tools" aria-label="기업 검색 조건">
+      <label class="f search-field">기업명 또는 티커<input id="query" type="search" placeholder="예: Apple, AAPL" autocomplete="off"></label>
+      <label class="f">업종·시장<select id="sector"><option value="">전체</option></select></label>
+      <label class="f">정렬<select id="sort">
+        <option value="score">종합점수 높은 순</option>
+        <option value="cap">시가총액 큰 순</option>
+        <option value="roe">ROE 높은 순</option>
+        <option value="per">PER 낮은 순</option>
+        <option value="momentum">모멘텀 점수 높은 순</option>
+      </select></label>
+      <label class="f">최소 종합점수<select id="min-score">
+        <option value="0">제한 없음</option><option value="50">50점 이상</option><option value="60">60점 이상</option><option value="70">70점 이상</option><option value="80">80점 이상</option>
+      </select></label>
+    </section>
+
+    <div class="company-summary">
+      <p id="result-count">기업 목록 준비 중</p>
+      <p class="small">종합점수는 가치·성장·수익성·안정성·모멘텀·배당 점수의 동일 가중 평균입니다.</p>
+    </div>
+
+    <section class="company-layout">
+      <div class="company-list-panel">
+        <div class="panel-heading"><h2>기업 목록</h2><span class="small" id="list-note">최대 50개 표시</span></div>
+        <div class="table-scroll">
+          <table class="company-table">
+            <thead><tr><th>기업</th><th>종합</th><th>시가총액</th><th>PER</th><th>ROE</th></tr></thead>
+            <tbody id="company-rows"><tr><td colspan="5">데이터를 불러오는 중…</td></tr></tbody>
+          </table>
+        </div>
+        <button class="btn more-btn" id="more" type="button" hidden>기업 더 보기</button>
+      </div>
+
+      <aside class="company-detail" id="detail" aria-live="polite">
+        <p class="small">기업을 선택하면 상세 분석이 표시됩니다.</p>
+      </aside>
+    </section>
+
+    <section class="compare-section" id="compare-section">
+      <div class="panel-heading"><div><h2>기업 비교</h2><p class="small">최대 3개 기업을 나란히 비교합니다.</p></div><button class="linkbtn" id="clear-compare" type="button">비교 초기화</button></div>
+      <div class="compare-box" id="compare-box"><p class="small">상세 패널에서 ‘비교에 추가’를 선택하세요.</p></div>
+      <div class="btns">
+        <button class="btn pri" id="to-backtest" type="button" disabled>선택 기업으로 백테스트하기</button>
+        <button class="btn" id="clear-selection" type="button">선택 해제</button>
+      </div>
+      <p class="small" id="handoff-note">선택한 기업은 백테스트의 종목 범위로 전달됩니다. 실제 주문이나 매매는 실행하지 않습니다.</p>
+    </section>
+
+    <footer class="company-foot">
+      <p class="small">데이터 기준일과 공시 시점에 따라 값이 비어 있을 수 있습니다. 빈 값은 0이 아닌 ‘데이터 부족’으로 표시합니다.</p>
+      <p class="small">현재 상장 종목 중심의 유니버스이므로 상장폐지 기업이 빠지는 생존 편향이 있습니다. 과거 재무 데이터 시작 시점은 미국 약 2010년, 한국 2016년 4월 이후이며, 과거 성과가 미래 결과를 보장하지 않습니다.</p>
+      <p class="small">교육·연구용 정보이며 투자 권유나 개인별 매수 추천이 아닙니다.</p>
+    </footer>
+  </div>
+</main>
+<script type="module" src="js/companies.js"></script>
+</body>
+</html>
