@@ -89,7 +89,7 @@ function renderDetail(key) {
     <div class="detail-title"><div><h2>${esc(r.name)}</h2><p>${esc(key)} · ${esc(sectorName(D.SECTOR[key]))}</p></div><span class="badge real">종합 ${Number.isFinite(r.total) ? r.total.toFixed(0) : '–'}점</span></div>
     <div class="detail-actions">
       <button class="btn pri" type="button" data-compare="${esc(key)}">${isCompared ? '비교에서 제외' : '비교에 추가'}</button>
-      <button class="btn" type="button" data-backtest="${esc(key)}">이 기업 백테스트</button>
+      <button class="btn" type="button" data-backtest="${esc(key)}">백테스트 후보로 선택</button>
     </div>
     <div class="small">시가총액 ${capFmt(r.cap)} · 최근 월말 기준 ${D.dates[latest][0]}년 ${D.dates[latest][1]}월</div>
     ${priceChart(key)}
