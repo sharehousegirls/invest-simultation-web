@@ -338,7 +338,6 @@ function robust(me, s, e, fee, bm, eq, beq) {
 }
 
 // 종목 필터 바: 점수판과 점수 조합 전략에 함께 적용, 내 필터 저장
-const loadSaved = () => { try { return JSON.parse(localStorage.getItem('qlab-filters') || '{}'); } catch (e) { return {}; } };
 // ChatGPT: 종목 필터 저장·불러오기·삭제 기능 개선
 const loadSaved = readSavedFilters;
 let selectedSavedFilter = '';
