@@ -2,6 +2,8 @@ import { D, loadData, ensureFields } from './data.js';
 import { run, stats } from './engine.js';
 import { STRATEGIES as ST, customStrategy, SECTORS } from './strategies.js';
 import { FACTORS, SCORE_FIELDS, factorScores, rankAt, composite, peg, graham, trend, pegy, acqMult, high52, grahamDef, buffett, FILTERS } from './scores.js';
+// ChatGPT: 저장한 필터의 저장소 접근을 별도 모듈로 관리합니다.
+import { readSavedFilters, saveNamedFilter, deleteNamedFilter, getNamedFilter } from './filter-storage.js';
 
 // 점수 조합 전략 설정(기본값)
 const MULTI0 = { w: { value: 1, growth: 1, quality: 1, safety: 1, momentum: 1, dividend: 0 }, min: {}, bySector: false, capPct: '', n: 10, wt: 'eq', reb: 1 };
@@ -337,6 +339,9 @@ function robust(me, s, e, fee, bm, eq, beq) {
 
 // 종목 필터 바: 점수판과 점수 조합 전략에 함께 적용, 내 필터 저장
 const loadSaved = () => { try { return JSON.parse(localStorage.getItem('qlab-filters') || '{}'); } catch (e) { return {}; } };
+// ChatGPT: 종목 필터 저장·불러오기·삭제 기능 개선
+const loadSaved = readSavedFilters;
+let selectedSavedFilter = '';
 function renderFilters() {
   const f = vals.flt || {}, saved = loadSaved(), names = Object.keys(saved);
   const chip = F => {
@@ -349,27 +354,53 @@ function renderFilters() {
   $('fbar').innerHTML = `<div class="chips">${FILTERS.map(chip).join('')}</div>
     <div class="fact">${n ? `<button type="button" class="linkbtn" data-fa="reset">필터 ${n}개 모두 풀기</button>` : ''}
       <span class="fsave"><input id="fname" type="text" maxlength="20" placeholder="내 필터 이름" aria-label="저장할 필터 이름"><button type="button" class="btn" data-fa="save"${n ? '' : ' disabled'}>필터 저장</button></span>
-      ${names.length ? `<label class="chip mine"><span>내 필터</span><select data-fa="load"><option value="">불러오기</option>${names.map(x => `<option>${esc(x)}</option>`).join('')}</select></label><button type="button" class="linkbtn" data-fa="del" title="고른 내 필터 지우기">지우기</button>` : ''}</div>`;
+      ${names.length ? `<label class="chip mine"><span>내 필터</span><select data-fa="load"><option value="">불러오기</option>${names.map(x => `<option value="${esc(x)}"${x === selectedSavedFilter ? ' selected' : ''}>${esc(x)}</option>`).join('')}</select></label><button type="button" class="linkbtn" data-fa="del" title="선택한 내 필터 지우기">지우기</button>` : ''}</div>`;
 }
 function bindFilters() {
   $('fbar').addEventListener('change', e => {
     const t = e.target;
-    if (t.dataset.flt) { (vals.flt ||= {})[t.dataset.flt] = t.value; save(); renderFilters(); board(); }
-    if (t.dataset.fa === 'load' && t.value) { const s = loadSaved()[t.value]; if (s) { vals.flt = { ...s }; save(); renderFilters(); board(); } }
+    if (t.dataset.flt) {
+      (vals.flt ||= {})[t.dataset.flt] = t.value;
+      save(); renderFilters(); board();
+      return;
+    }
+    if (t.dataset.fa === 'load') {
+      selectedSavedFilter = t.value;
+      const saved = getNamedFilter(selectedSavedFilter);
+      if (saved) {
+        vals.flt = saved;
+        save(); renderFilters(); board();
+        $('fnote').textContent = `‘${selectedSavedFilter}’ 필터를 불러왔어요.`;
+      }
+    }
   });
   $('fbar').addEventListener('click', e => {
     const a = e.target.closest('[data-fa]')?.dataset.fa;
-    if (a === 'reset') { vals.flt = {}; save(); renderFilters(); board(); }
+    if (a === 'reset') { vals.flt = {}; selectedSavedFilter = ''; save(); renderFilters(); board(); }
     if (a === 'save') {
       const name = ($('fname').value || '').trim() || `내 필터 ${Object.keys(loadSaved()).length + 1}`;
-      const all = loadSaved(); all[name] = { ...(vals.flt || {}) };
-      try { localStorage.setItem('qlab-filters', JSON.stringify(all)); } catch (err) { /* 저장 불가 */ }
-      renderFilters(); $('fnote').textContent = `‘${name}’으로 저장했어요. 이 브라우저에만 저장돼요.`;
+      const result = saveNamedFilter(name, vals.flt || {});
+      if (!result.ok) {
+        $('fnote').textContent = '브라우저 저장 공간에 기록하지 못했어요. 저장 공간 설정을 확인해 주세요.';
+        return;
+      }
+      selectedSavedFilter = name;
+      renderFilters();
+      $('fnote').textContent = `‘${name}’ 필터를 저장했어요. 이 브라우저에서만 사용할 수 있어요.`;
     }
     if (a === 'del') {
-      const sel = $('fbar').querySelector('[data-fa=load]'); const all = loadSaved();
-      if (sel && sel.value && all[sel.value]) { delete all[sel.value]; try { localStorage.setItem('qlab-filters', JSON.stringify(all)); } catch (err) { /* */ } renderFilters(); $('fnote').textContent = '내 필터를 지웠어요.'; }
-      else $('fnote').textContent = '지울 내 필터를 먼저 고르세요.';
+      const sel = $('fbar').querySelector('[data-fa="load"]');
+      const name = selectedSavedFilter || sel?.value || '';
+      const result = deleteNamedFilter(name);
+      if (!result.ok) {
+        $('fnote').textContent = result.reason === 'storage-unavailable'
+          ? '브라우저 저장 공간에서 삭제하지 못했어요.'
+          : '삭제할 필터를 먼저 선택해 주세요.';
+        return;
+      }
+      selectedSavedFilter = '';
+      renderFilters();
+      $('fnote').textContent = `‘${name}’ 필터를 삭제했어요.`;
     }
   });
 }
