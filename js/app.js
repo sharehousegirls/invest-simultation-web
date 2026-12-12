@@ -526,7 +526,7 @@ async function switchMarket(m) {
   pins = [];
   if (D.market === 'kr' && cat === 'alloc') cat = 'factor';
   setupSource(); setupYears(); renderCtl(); renderFilters(); feeLabels();
-  if (view === 'sc') { $('head').textContent = '종목 찾기'; renderWeights(); board(); } else compute();
+  if (view === 'sc') { $('head').textContent = '종목 찾기'; renderCompanyScope(); renderWeights(); board(); } else compute();
 }
 
 (async () => {
